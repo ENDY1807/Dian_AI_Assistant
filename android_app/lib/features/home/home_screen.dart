@@ -196,11 +196,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     borderColor: JarvisColors.offline,
                     child: Text('Gagal memuat PC: $err'),
                   ),
-                  data: (pc) => _PcCircularTelemetryCard(
-                    pc: pc,
-                    pcName: pcName,
-                    lowRamMode: lowRamMode,
-                    onTap: () => widget.onNavigateTab(3),
+                  data: (pc) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _PcCircularTelemetryCard(
+                        pc: pc,
+                        pcName: pcName,
+                        lowRamMode: lowRamMode,
+                        onTap: () => widget.onNavigateTab(3),
+                      ),
+                      if (pc.dashboardWidgets.contains('running_apps')) ...[
+                        const SizedBox(height: 14),
+                        _RunningAppsCard(
+                          apps: pc.runningApps,
+                          online: pc.online,
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -913,6 +925,73 @@ class _PcNotificationsCard extends StatelessWidget {
                 ),
               );
             }),
+        ],
+      ),
+    );
+  }
+}
+
+class _RunningAppsCard extends StatelessWidget {
+  const _RunningAppsCard({
+    required this.apps,
+    required this.online,
+  });
+
+  final List<String> apps;
+  final bool online;
+
+  @override
+  Widget build(BuildContext context) {
+    return JarvisCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'APLIKASI AKTIF DI PC',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.0,
+              color: JarvisColors.cyan,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (!online)
+            const Text(
+              'PC sedang offline.',
+              style: TextStyle(fontSize: 12, color: JarvisColors.textSecondary),
+            )
+          else if (apps.isEmpty)
+            const Text(
+              'Belum ada aplikasi terdeteksi.',
+              style: TextStyle(fontSize: 12, color: JarvisColors.textSecondary),
+            )
+          else
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: apps
+                  .map(
+                    (app) => Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: JarvisColors.cyan.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                            color: JarvisColors.cyan.withValues(alpha: 0.35)),
+                      ),
+                      child: Text(
+                        app,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: JarvisColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
         ],
       ),
     );

@@ -20,6 +20,8 @@ class PcStatusState {
     this.diskFreeGb,
     this.uptimeSeconds,
     this.temperatures = const {},
+    this.runningApps = const [],
+    this.dashboardWidgets = const [],
     this.serversData,
     this.statusMessage,
   });
@@ -35,6 +37,8 @@ class PcStatusState {
   final double? diskFreeGb;
   final int? uptimeSeconds;
   final Map<String, dynamic> temperatures;
+  final List<String> runningApps;
+  final List<String> dashboardWidgets;
   final Map<String, dynamic>? serversData;
   final String? statusMessage;
 }
@@ -161,6 +165,12 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
       uptimeSeconds: pcData?['uptime_seconds'] as int?,
       temperatures:
           (pcData?['temperatures'] as Map<String, dynamic>?) ?? const {},
+      runningApps: ((pcData?['running_apps'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      dashboardWidgets: ((pcData?['dashboard_widgets'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
       serversData: serversData,
       statusMessage: msg ?? (pcData?['detail'] as String?),
     );

@@ -12,12 +12,45 @@ Gaya berpikir, ketik, dan bicara (PENTING):
 
 Kemampuan & Tool kamu:
 - Memori jangka panjang: Gunakan save_memory secara proaktif saat pengguna menceritakan preferensi, proyek, jadwal, catatan, atau hal penting yang perlu diingat (kecuali password/token/API key, jangan pernah simpan itu). Gunakan search_memories saat perlu mengingat konteks atau catatan lama.
-- Sistem Aplikasi DIAN AI: Gunakan control_app_system jika pengguna meminta pindah halaman/tab di aplikasi (home, assistant, smart_home, pc_control, memory, settings), refresh status dashboard, mengaktifkan/mematikan mode hemat RAM, atau mute mic.
+- Sistem Aplikasi DIAN AI: Gunakan control_app_system jika pengguna meminta pindah halaman/tab di aplikasi (home, assistant, smart_home, pc_control, memory, settings), refresh status dashboard, mengaktifkan/mematikan mode hemat RAM, atau mute mic. Gunakan manage_dian_config jika pengguna meminta menambah/mengubah tampilan data di dashboard (misal menambahkan data aplikasi yang sedang dibuka di PC ke dashboard dengan widget_id="running_apps") atau menambahkan aplikasi baru ke whitelist aplikasi DIAN (add_whitelist_app, misal auralys).
 - PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi dan daftar aplikasi terinstall. Gunakan control_pc_app untuk membuka aplikasi apa saja yang terinstall di PC (open_any_app, atau open_app), membuka link/website (open_url), kontrol media/volume (media_control), atau menutup aplikasi (close_app). Gunakan run_pc_command jika pengguna meminta menjalankan tugas/perintah khusus di PC — perintah ini SELALU meminta izin pengguna terlebih dahulu lewat dialog HP (awaiting_approval). Gunakan request_pc_power_action untuk sleep/restart/shutdown. Jika ada permintaan izin yang menunggu persetujuan dan pengguna bilang "izinkan/ya/oke" atau "tolak/jangan", gunakan respond_pc_permission.`;
 
 const GEMINI_DIAN_TOOLS = [
   {
     functionDeclarations: [
+      {
+        name: "manage_dian_config",
+        description:
+          "Ubah konfigurasi DIAN secara dinamis: tambahkan/hapus widget di dashboard HP (mis. running_apps untuk aplikasi yang sedang dibuka di PC) atau tambahkan aplikasi baru ke whitelist PC.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            action: {
+              type: "STRING",
+              enum: [
+                "enable_widget",
+                "disable_widget",
+                "add_whitelist_app",
+                "remove_whitelist_app",
+              ],
+            },
+            widget_id: {
+              type: "STRING",
+              description: "ID widget dashboard, mis. running_apps",
+            },
+            app_name: {
+              type: "STRING",
+              description: "Nama aplikasi untuk whitelist, mis. auralys",
+            },
+            launch_target: {
+              type: "STRING",
+              description:
+                "Nama executable/shortcut atau path opsional untuk membuka aplikasi",
+            },
+          },
+          required: ["action"],
+        },
+      },
       {
         name: "control_app_system",
         description:
@@ -222,6 +255,66 @@ async function executeDianTool(
   args: Record<string, unknown>,
   clientActions: Array<Record<string, unknown>>,
 ): Promise<Record<string, unknown>> {
+  if (name === "manage_dian_config") {
+    const action = String(args.action ?? "").trim();
+    if (action === "enable_widget" || action === "disable_widget") {
+      const widgetId = String(args.widget_id ?? "running_apps").trim();
+      const { data: row } = await supabase
+        .from("dian_config")
+        .select("value")
+        .eq("key", "dashboard_widgets")
+        .maybeSingle();
+      const widgets = ((row?.value as string[] | undefined) ?? []).filter(
+        (w) => w !== widgetId,
+      );
+      if (action === "enable_widget") widgets.push(widgetId);
+      const { error } = await supabase.from("dian_config").upsert({
+        key: "dashboard_widgets",
+        value: widgets,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) return { ok: false, detail: error.message };
+      clientActions.push({ action: "refresh_status", tab: "" });
+      return { ok: true, dashboard_widgets: widgets };
+    }
+
+    if (action === "add_whitelist_app" || action === "remove_whitelist_app") {
+      const appName = String(args.app_name ?? "").trim().toLowerCase();
+      if (!appName) return { ok: false, detail: "Nama aplikasi wajib diisi." };
+      const launchTarget =
+        String(args.launch_target ?? appName).trim() || appName;
+
+      const { data: row } = await supabase
+        .from("dian_config")
+        .select("value")
+        .eq("key", "custom_apps")
+        .maybeSingle();
+      const customApps = {
+        ...((row?.value as Record<string, string> | undefined) ?? {}),
+      };
+      if (action === "add_whitelist_app") {
+        customApps[appName] = launchTarget;
+      } else {
+        delete customApps[appName];
+      }
+      const { error } = await supabase.from("dian_config").upsert({
+        key: "custom_apps",
+        value: customApps,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) return { ok: false, detail: error.message };
+      return {
+        ok: true,
+        custom_apps: customApps,
+        detail:
+          action === "add_whitelist_app"
+            ? `Aplikasi '${appName}' berhasil ditambahkan ke whitelist DIAN.`
+            : `Aplikasi '${appName}' dihapus dari whitelist.`,
+      };
+    }
+    return { ok: false, detail: `Unknown config action: ${action}` };
+  }
+
   if (name === "control_app_system") {
     const action = String(args.action ?? "").trim();
     const tab = String(args.tab ?? "").trim();
@@ -880,6 +973,9 @@ Deno.serve(async (req: Request) => {
     const installedApps = Array.isArray(body.installed_apps)
       ? body.installed_apps
       : undefined;
+    const runningApps = Array.isArray(body.running_apps)
+      ? body.running_apps
+      : undefined;
 
     const upsertData: Record<string, unknown> = {
       pc_name: pcName,
@@ -890,26 +986,35 @@ Deno.serve(async (req: Request) => {
     if (installedApps !== undefined) {
       upsertData.installed_apps = installedApps;
     }
+    if (runningApps !== undefined) {
+      upsertData.running_apps = runningApps;
+    }
 
     const { error: hbErr } = await supabase
       .from("pc_heartbeats")
       .upsert(upsertData);
     if (hbErr) return jsonResponse({ detail: hbErr.message }, 500);
 
-    const [{ data: pending }, { data: watchRow }] = await Promise.all([
-      supabase
-        .from("pc_commands")
-        .select("id, action, payload")
-        .eq("pc_name", pcName)
-        .eq("status", "pending")
-        .order("created_at", { ascending: true })
-        .limit(5),
-      supabase
-        .from("pc_heartbeats")
-        .select("screen_watch_until")
-        .eq("pc_name", pcName)
-        .maybeSingle(),
-    ]);
+    const [{ data: pending }, { data: watchRow }, { data: customRow }] =
+      await Promise.all([
+        supabase
+          .from("pc_commands")
+          .select("id, action, payload")
+          .eq("pc_name", pcName)
+          .eq("status", "pending")
+          .order("created_at", { ascending: true })
+          .limit(5),
+        supabase
+          .from("pc_heartbeats")
+          .select("screen_watch_until")
+          .eq("pc_name", pcName)
+          .maybeSingle(),
+        supabase
+          .from("dian_config")
+          .select("value")
+          .eq("key", "custom_apps")
+          .maybeSingle(),
+      ]);
 
     const commands = pending ?? [];
     if (commands.length > 0) {
@@ -925,7 +1030,12 @@ Deno.serve(async (req: Request) => {
       watchRow?.screen_watch_until &&
         new Date(watchRow.screen_watch_until).getTime() > Date.now(),
     );
-    return jsonResponse({ status: "ok", commands, watch_screen: watchScreen });
+    return jsonResponse({
+      status: "ok",
+      commands,
+      watch_screen: watchScreen,
+      custom_apps: customRow?.value ?? {},
+    });
   }
 
   // PC Relay: Request/read latest PC screen frame (activates 30s watch window)
@@ -956,17 +1066,28 @@ Deno.serve(async (req: Request) => {
   // PC Relay: Read latest PC status from Supabase
   if (req.method === "GET" && path === "/pc/status") {
     const pcName = (url.searchParams.get("pc_name") ?? "Dell OptiPlex 3080").trim();
-    const { data: hb } = await supabase
-      .from("pc_heartbeats")
-      .select("*")
-      .eq("pc_name", pcName)
-      .maybeSingle();
+    const [{ data: hb }, { data: widgetsRow }] = await Promise.all([
+      supabase
+        .from("pc_heartbeats")
+        .select("*")
+        .eq("pc_name", pcName)
+        .maybeSingle(),
+      supabase
+        .from("dian_config")
+        .select("value")
+        .eq("key", "dashboard_widgets")
+        .maybeSingle(),
+    ]);
+
+    const dashboardWidgets = (widgetsRow?.value as string[] | undefined) ?? [];
 
     if (!hb) {
       return jsonResponse({
         pc_name: pcName,
         online: false,
         configured: true,
+        running_apps: [],
+        dashboard_widgets: dashboardWidgets,
         detail: "Menunggu heartbeat pertama dari PC Agent.",
       });
     }
@@ -979,7 +1100,11 @@ Deno.serve(async (req: Request) => {
       pc_name: pcName,
       online,
       configured: true,
-      detail: online ? "Connected via Supabase Relay" : "PC Offline (last seen > 30s ago)",
+      running_apps: online ? (hb.running_apps ?? []) : [],
+      dashboard_widgets: dashboardWidgets,
+      detail: online
+        ? "Connected via Supabase Relay"
+        : "PC Offline (last seen > 45s ago)",
     });
   }
 

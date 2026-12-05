@@ -101,6 +101,47 @@ def _discover_start_menu_apps() -> dict[str, str]:
 
 
 _START_MENU_CACHE: dict[str, str] = _discover_start_menu_apps()
+_CUSTOM_APPS_CACHE: dict[str, str] = {}
+
+_IGNORED_PROCS = {
+    "svchost.exe",
+    "conhost.exe",
+    "csrss.exe",
+    "dwm.exe",
+    "lsass.exe",
+    "services.exe",
+    "smss.exe",
+    "wininit.exe",
+    "winlogon.exe",
+    "system",
+    "system idle process",
+    "registry",
+    "fontdrvhost.exe",
+    "runtimebroker.exe",
+    "searchhost.exe",
+    "startmenuexperiencehost.exe",
+    "shellexperiencehost.exe",
+    "sihost.exe",
+    "taskhostw.exe",
+    "ctfmon.exe",
+    "dllhost.exe",
+    "backgroundtaskhost.exe",
+}
+
+
+def _get_running_apps() -> list[str]:
+    names: set[str] = set()
+    for proc in psutil.process_iter(["name"]):
+        try:
+            raw = (proc.info.get("name") or "").strip()
+            if not raw or raw.lower() in _IGNORED_PROCS:
+                continue
+            clean = raw[:-4] if raw.lower().endswith(".exe") else raw
+            if clean:
+                names.add(clean)
+        except Exception:
+            continue
+    return sorted(names)[:25]
 
 
 def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
@@ -114,6 +155,16 @@ def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
         if cmd:
             subprocess.Popen(cmd, shell=False)
             return
+        custom_target = _CUSTOM_APPS_CACHE.get(key)
+        if custom_target:
+            ct_lower = custom_target.lower()
+            if ct_lower in ALLOWED_APPS:
+                subprocess.Popen(ALLOWED_APPS[ct_lower], shell=False)
+                return
+            if Path(custom_target).exists():
+                os.startfile(custom_target)
+                return
+            key = ct_lower
         global _START_MENU_CACHE
         if not _START_MENU_CACHE:
             _START_MENU_CACHE = _discover_start_menu_apps()
@@ -184,6 +235,7 @@ async def _supabase_heartbeat_loop() -> None:
                     "metrics": metrics(),
                     "notifications": notifications(),
                     "installed_apps": installed_names,
+                    "running_apps": _get_running_apps(),
                 }
                 resp = await client.post(
                     f"{url}/pc/heartbeat",
@@ -192,6 +244,12 @@ async def _supabase_heartbeat_loop() -> None:
                 )
                 if resp.status_code == 200:
                     data = resp.json()
+                    custom = data.get("custom_apps")
+                    if isinstance(custom, dict):
+                        _CUSTOM_APPS_CACHE.clear()
+                        _CUSTOM_APPS_CACHE.update(
+                            {str(k).lower(): str(v) for k, v in custom.items()}
+                        )
                     for cmd in data.get("commands", []):
                         act = str(cmd.get("action", "")).lower()
                         cmd_payload = cmd.get("payload") or {}
