@@ -389,7 +389,101 @@ class _SemiCircleAiLimitCard extends StatelessWidget {
               ),
             ),
           ),
+          if (aiUsage != null) ...[
+            const SizedBox(height: 2),
+            Center(
+              child: _AiResetCountdownText(
+                dailyResetInSeconds: aiUsage!.dailyResetInSeconds,
+                minuteResetInSeconds: aiUsage!.minuteResetInSeconds,
+                isLimited: isLimited,
+              ),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+class _AiResetCountdownText extends StatefulWidget {
+  const _AiResetCountdownText({
+    required this.dailyResetInSeconds,
+    required this.minuteResetInSeconds,
+    required this.isLimited,
+  });
+
+  final int? dailyResetInSeconds;
+  final int minuteResetInSeconds;
+  final bool isLimited;
+
+  @override
+  State<_AiResetCountdownText> createState() => _AiResetCountdownTextState();
+}
+
+class _AiResetCountdownTextState extends State<_AiResetCountdownText> {
+  late int? _dailyLeft;
+  late int _minuteLeft;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncFromWidget();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        if (_dailyLeft != null && _dailyLeft! > 0) _dailyLeft = _dailyLeft! - 1;
+        if (_minuteLeft > 0) _minuteLeft -= 1;
+      });
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _AiResetCountdownText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dailyResetInSeconds != widget.dailyResetInSeconds ||
+        oldWidget.minuteResetInSeconds != widget.minuteResetInSeconds) {
+      _syncFromWidget();
+    }
+  }
+
+  void _syncFromWidget() {
+    _dailyLeft = widget.dailyResetInSeconds;
+    _minuteLeft = widget.minuteResetInSeconds;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  String _formatDuration(int totalSeconds) {
+    final h = totalSeconds ~/ 3600;
+    final m = (totalSeconds % 3600) ~/ 60;
+    final s = totalSeconds % 60;
+    if (h > 0) return '${h}j ${m}m';
+    if (m > 0) return '${m}m ${s}d';
+    return '${s}d';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = widget.isLimited && _minuteLeft > 0
+        ? 'Reset mnt: ${_minuteLeft}d'
+        : (_dailyLeft != null
+            ? 'Reset: ${_formatDuration(_dailyLeft!)}'
+            : '');
+    if (text.isEmpty) return const SizedBox.shrink();
+
+    return Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        fontSize: 10,
+        fontFeatures: [FontFeature.tabularFigures()],
+        color: JarvisColors.textSecondary,
       ),
     );
   }

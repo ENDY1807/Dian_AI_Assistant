@@ -32,6 +32,8 @@ class AiUsageInfo {
     required this.requestsToday,
     required this.requestsLastMinute,
     required this.lastStatus,
+    this.dailyResetInSeconds,
+    this.minuteResetInSeconds = 0,
   });
 
   final String provider;
@@ -39,6 +41,8 @@ class AiUsageInfo {
   final int requestsToday;
   final int requestsLastMinute;
   final String lastStatus;
+  final int? dailyResetInSeconds;
+  final int minuteResetInSeconds;
 }
 
 class PcNotificationItem {
@@ -223,6 +227,10 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
         requestsLastMinute:
             (usage['requests_last_minute'] as num?)?.toInt() ?? 0,
         lastStatus: (usage['last_status'] ?? 'IDLE').toString(),
+        dailyResetInSeconds:
+            (usage['daily_reset_in_seconds'] as num?)?.toInt(),
+        minuteResetInSeconds:
+            (usage['minute_reset_in_seconds'] as num?)?.toInt() ?? 0,
       );
     } catch (_) {
       return null;

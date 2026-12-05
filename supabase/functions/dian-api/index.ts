@@ -284,23 +284,59 @@ Deno.serve(async (req: Request) => {
     const dayStart = new Date();
     dayStart.setUTCHours(0, 0, 0, 0);
 
-    const [{ count: reqMin }, { count: reqDay }, { data: lastRow }] =
-      await Promise.all([
-        supabase
-          .from("ai_usage_logs")
-          .select("id", { count: "exact", head: true })
-          .gte("created_at", oneMinAgo),
-        supabase
-          .from("ai_usage_logs")
-          .select("id", { count: "exact", head: true })
-          .gte("created_at", dayStart.toISOString()),
-        supabase
-          .from("ai_usage_logs")
-          .select("status")
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle(),
-      ]);
+    // Gemini Free Tier daily quota resets at 00:00 America/Los_Angeles (PT).
+    const ptParts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Los_Angeles",
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).formatToParts(new Date(now));
+    const ptHour = Number(ptParts.find((p) => p.type === "hour")?.value ?? 0) % 24;
+    const ptMin = Number(ptParts.find((p) => p.type === "minute")?.value ?? 0);
+    const ptSec = Number(ptParts.find((p) => p.type === "second")?.value ?? 0);
+    const dailyResetInSeconds = Math.max(
+      0,
+      86_400 - (ptHour * 3600 + ptMin * 60 + ptSec),
+    );
+
+    const [
+      { count: reqMin },
+      { count: reqDay },
+      { data: lastRow },
+      { data: oldestMinRow },
+    ] = await Promise.all([
+      supabase
+        .from("ai_usage_logs")
+        .select("id", { count: "exact", head: true })
+        .gte("created_at", oneMinAgo),
+      supabase
+        .from("ai_usage_logs")
+        .select("id", { count: "exact", head: true })
+        .gte("created_at", dayStart.toISOString()),
+      supabase
+        .from("ai_usage_logs")
+        .select("status")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from("ai_usage_logs")
+        .select("created_at")
+        .gte("created_at", oneMinAgo)
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+    const minuteResetInSeconds = oldestMinRow?.created_at
+      ? Math.max(
+          0,
+          Math.ceil(
+            (new Date(oldestMinRow.created_at).getTime() + 60_000 - now) / 1000,
+          ),
+        )
+      : 0;
 
     return jsonResponse({
       status: "online",
@@ -314,6 +350,8 @@ Deno.serve(async (req: Request) => {
         requests_last_minute: reqMin ?? 0,
         requests_today: reqDay ?? 0,
         last_status: lastRow?.status ?? "IDLE",
+        daily_reset_in_seconds: dailyResetInSeconds,
+        minute_reset_in_seconds: minuteResetInSeconds,
       },
     });
   }
