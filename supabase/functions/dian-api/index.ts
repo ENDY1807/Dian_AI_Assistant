@@ -12,7 +12,7 @@ Gaya berpikir, ketik, dan bicara (PENTING):
 
 Kemampuan & Tool kamu:
 - Memori jangka panjang: Gunakan save_memory secara proaktif saat pengguna menceritakan preferensi, proyek, jadwal, catatan, atau hal penting yang perlu diingat (kecuali password/token/API key, jangan pernah simpan itu). Gunakan search_memories saat perlu mengingat konteks atau catatan lama.
-- PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi. Gunakan request_pc_power_action untuk sleep/restart/shutdown, dan WAJIB minta konfirmasi pengguna dulu (confirmed=false dulu, baru confirmed=true setelah pengguna setuju).`;
+- PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi. Gunakan control_pc_app untuk membuka aplikasi (chrome, edge, notepad, calculator, explorer, vscode, spotify, whatsapp, discord, settings, taskmgr), membuka link/website (misal youtube/google), atau kontrol media/volume (volume_up, volume_down, volume_mute, play_pause, next_track, prev_track). Gunakan request_pc_power_action untuk sleep/restart/shutdown, dan WAJIB minta konfirmasi pengguna dulu (confirmed=false dulu, baru confirmed=true setelah pengguna setuju).`;
 
 const GEMINI_DIAN_TOOLS = [
   {
@@ -64,6 +64,31 @@ const GEMINI_DIAN_TOOLS = [
             },
           },
           required: ["query"],
+        },
+      },
+      {
+        name: "control_pc_app",
+        description:
+          "Buka aplikasi whitelist di PC, buka URL website di browser PC, kontrol volume/media PC, atau tutup aplikasi whitelist.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            action: {
+              type: "STRING",
+              enum: ["open_app", "open_url", "media_control", "close_app"],
+              description: "Jenis aksi pada PC",
+            },
+            target: {
+              type: "STRING",
+              description:
+                "Untuk open_app/close_app: chrome, edge, notepad, calc, explorer, vscode, spotify, whatsapp, discord, settings, taskmgr. Untuk open_url: URL https://... Lengkap. Untuk media_control: volume_up, volume_down, volume_mute, play_pause, next_track, prev_track.",
+            },
+            pc_name: {
+              type: "STRING",
+              description: "Nama PC target, default Dell OptiPlex 3080",
+            },
+          },
+          required: ["action", "target"],
         },
       },
       {
@@ -221,6 +246,59 @@ async function executeDianTool(
       pc_name: pcName,
       detail: `Perintah ${action} sudah dikirim ke antrean PC Agent dan akan dijalankan dalam beberapa detik.`,
     };
+  }
+
+  if (name === "control_pc_app") {
+    const action = String(args.action ?? "").trim().toLowerCase();
+    const target = String(args.target ?? "").trim();
+    if (!online) {
+      return {
+        ok: false,
+        online: false,
+        detail: `PC ${pcName} sedang offline / PC Agent tidak aktif, jadi tidak bisa menjalankan ${action}.`,
+      };
+    }
+    if (!["open_app", "open_url", "media_control", "close_app"].includes(action)) {
+      return { ok: false, detail: `Aksi '${action}' tidak diizinkan.` };
+    }
+    if (!target) {
+      return { ok: false, detail: "Target aplikasi/URL/media wajib diisi." };
+    }
+    if (action === "open_url" && !/^https?:\/\//i.test(target)) {
+      return { ok: false, detail: "URL harus diawali http:// atau https://." };
+    }
+
+    const requiresApproval = action === "close_app";
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action,
+      payload: { target },
+      status: requiresApproval ? "awaiting_approval" : "pending",
+      reason: requiresApproval
+        ? `Permintaan DIAN AI untuk menutup aplikasi ${target} di ${pcName}`
+        : "",
+    });
+    if (error) return { ok: false, detail: error.message };
+
+    await supabase.from("audit_logs").insert({
+      action: `ai.pc.${action}`,
+      target,
+      result: requiresApproval ? "AWAITING_APPROVAL" : "QUEUED",
+      detail: pcName,
+    });
+
+    return requiresApproval
+      ? {
+          ok: false,
+          needs_confirmation: true,
+          detail: `Permintaan izin menutup ${target} sudah dikirim ke dialog dashboard HP.`,
+        }
+      : {
+          ok: true,
+          action,
+          target,
+          detail: `Perintah ${action} (${target}) sudah dikirim ke PC Agent dan akan berjalan dalam beberapa detik.`,
+        };
   }
 
   return { ok: false, detail: `Unknown tool: ${name}` };

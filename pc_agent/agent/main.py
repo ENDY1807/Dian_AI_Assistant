@@ -8,6 +8,7 @@ import secrets
 import subprocess
 import time
 from typing import Any
+import webbrowser
 
 import httpx
 import mss
@@ -44,6 +45,72 @@ def _execute_windows_power(action: str) -> None:
         subprocess.Popen(["shutdown", "/r", "/t", "5"])
     elif action == "sleep":
         subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+
+
+ALLOWED_APPS: dict[str, list[str]] = {
+    "chrome": ["cmd", "/c", "start", "", "chrome"],
+    "edge": ["cmd", "/c", "start", "", "msedge"],
+    "notepad": ["notepad.exe"],
+    "calc": ["calc.exe"],
+    "calculator": ["calc.exe"],
+    "explorer": ["explorer.exe"],
+    "vscode": ["cmd", "/c", "start", "", "code"],
+    "spotify": ["cmd", "/c", "start", "", "spotify:"],
+    "whatsapp": ["cmd", "/c", "start", "", "whatsapp:"],
+    "discord": ["cmd", "/c", "start", "", "discord:"],
+    "settings": ["cmd", "/c", "start", "", "ms-settings:"],
+    "taskmgr": ["taskmgr.exe"],
+}
+
+ALLOWED_CLOSE_PROCS: dict[str, str] = {
+    "chrome": "chrome.exe",
+    "edge": "msedge.exe",
+    "notepad": "notepad.exe",
+    "calc": "CalculatorApp.exe",
+    "calculator": "CalculatorApp.exe",
+    "vscode": "Code.exe",
+    "spotify": "Spotify.exe",
+    "discord": "Discord.exe",
+}
+
+
+def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
+    if platform.system() != "Windows":
+        return
+    target = str(payload.get("target", "")).strip()
+    key = target.lower()
+
+    if action == "open_app":
+        cmd = ALLOWED_APPS.get(key)
+        if not cmd:
+            raise ValueError(f"App '{target}' is not in the allowed whitelist.")
+        subprocess.Popen(cmd, shell=False)
+    elif action == "open_url":
+        if not (key.startswith("http://") or key.startswith("https://")):
+            raise ValueError("URL must start with http:// or https://")
+        webbrowser.open(target)
+    elif action == "close_app":
+        proc = ALLOWED_CLOSE_PROCS.get(key)
+        if not proc:
+            raise ValueError(f"Process '{target}' is not in the allowed whitelist.")
+        subprocess.Popen(["taskkill", "/IM", proc, "/F"], shell=False)
+    elif action == "media_control":
+        vk_map = {
+            "volume_mute": 0xAD,
+            "volume_down": 0xAE,
+            "volume_up": 0xAF,
+            "next_track": 0xB0,
+            "prev_track": 0xB1,
+            "play_pause": 0xB3,
+        }
+        vk = vk_map.get(key)
+        if vk is None:
+            raise ValueError(f"Media control '{target}' not allowed.")
+        user32 = ctypes.windll.user32
+        repeat = 3 if key in {"volume_up", "volume_down"} else 1
+        for _ in range(repeat):
+            user32.keybd_event(vk, 0, 0, 0)
+            user32.keybd_event(vk, 0, 0x0002, 0)
 
 
 def _execute_windows_input(action: str, payload: dict[str, Any]) -> None:
@@ -145,6 +212,11 @@ async def _supabase_heartbeat_loop() -> None:
                         cmd_payload = cmd.get("payload") or {}
                         if act in {"shutdown", "restart", "sleep"}:
                             _execute_windows_power(act)
+                        elif act in {"open_app", "open_url", "media_control", "close_app"}:
+                            try:
+                                _execute_windows_app_action(act, cmd_payload)
+                            except Exception:
+                                pass
                         elif act in {
                             "click",
                             "right_click",
@@ -156,7 +228,7 @@ async def _supabase_heartbeat_loop() -> None:
                             _execute_windows_input(act, cmd_payload)
             except Exception:
                 pass
-            await asyncio.sleep(2.0 if watch_screen else 5.0)
+            await asyncio.sleep(2.0 if watch_screen else 3.0)
 
 
 @asynccontextmanager
