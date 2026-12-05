@@ -35,6 +35,28 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
     final secure = ref.read(secureStorageProvider);
 
     final map = await db.getAllSettings();
+    final storedBackendToken =
+        await secure.read(AppConstants.secureBackendToken);
+    if ((storedBackendToken == null || storedBackendToken.isEmpty) &&
+        AppConstants.defaultBackendToken.isNotEmpty) {
+      await secure.write(
+          AppConstants.secureBackendToken, AppConstants.defaultBackendToken);
+    }
+    final storedHaToken =
+        await secure.read(AppConstants.secureHomeAssistantToken);
+    if ((storedHaToken == null || storedHaToken.isEmpty) &&
+        AppConstants.defaultHomeAssistantToken.isNotEmpty) {
+      await secure.write(AppConstants.secureHomeAssistantToken,
+          AppConstants.defaultHomeAssistantToken);
+    }
+    final storedPcToken =
+        await secure.read(AppConstants.securePcAgentToken);
+    if ((storedPcToken == null || storedPcToken.isEmpty) &&
+        AppConstants.defaultPcAgentToken.isNotEmpty) {
+      await secure.write(
+          AppConstants.securePcAgentToken, AppConstants.defaultPcAgentToken);
+    }
+
     final hasBackendToken =
         await secure.containsKey(AppConstants.secureBackendToken);
     final hasHaToken =
@@ -43,11 +65,13 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
         await secure.containsKey(AppConstants.securePcAgentToken);
 
     return JarvisSettings(
-      backendUrl: map[AppConstants.keyBackendUrl] ?? '',
-      homeAssistantUrl: map[AppConstants.keyHomeAssistantUrl] ?? '',
-      pcName: map[AppConstants.keyPcName] ?? 'Dell OptiPlex 3080',
-      pcIp: map[AppConstants.keyPcIp] ?? '',
-      pcMac: map[AppConstants.keyPcMac] ?? '',
+      backendUrl:
+          map[AppConstants.keyBackendUrl] ?? AppConstants.defaultBackendUrl,
+      homeAssistantUrl: map[AppConstants.keyHomeAssistantUrl] ??
+          AppConstants.defaultHomeAssistantUrl,
+      pcName: map[AppConstants.keyPcName] ?? AppConstants.defaultPcName,
+      pcIp: map[AppConstants.keyPcIp] ?? AppConstants.defaultPcIp,
+      pcMac: map[AppConstants.keyPcMac] ?? AppConstants.defaultPcMac,
       lowRamMode: (map[AppConstants.keyLowRamMode] ?? 'true') == 'true',
       reduceAnimations:
           (map[AppConstants.keyReduceAnimations] ?? 'false') == 'true',

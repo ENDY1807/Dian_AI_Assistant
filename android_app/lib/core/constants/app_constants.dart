@@ -11,6 +11,40 @@ class AppConstants {
   static const String wakeWord = 'Hey Dian';
   static const String appVersion = '1.0.0-phase1';
 
+  // Built-in / compile-time (--dart-define) connection defaults
+  static const String defaultBackendUrl = String.fromEnvironment(
+    'DIAN_BACKEND_URL',
+    defaultValue: 'http://127.0.0.1:8000',
+  );
+  static const String defaultBackendToken = String.fromEnvironment(
+    'DIAN_BACKEND_TOKEN',
+    defaultValue: '',
+  );
+  static const String defaultHomeAssistantUrl = String.fromEnvironment(
+    'HA_URL',
+    defaultValue: '',
+  );
+  static const String defaultHomeAssistantToken = String.fromEnvironment(
+    'HA_TOKEN',
+    defaultValue: '',
+  );
+  static const String defaultPcName = String.fromEnvironment(
+    'PC_NAME',
+    defaultValue: 'Dell OptiPlex 3080',
+  );
+  static const String defaultPcIp = String.fromEnvironment(
+    'PC_IP',
+    defaultValue: '',
+  );
+  static const String defaultPcMac = String.fromEnvironment(
+    'PC_MAC',
+    defaultValue: '',
+  );
+  static const String defaultPcAgentToken = String.fromEnvironment(
+    'PC_AGENT_TOKEN',
+    defaultValue: '',
+  );
+
   // Primary AI System Prompt (Phase 2+ AI Engine)
   static const String dianSystemPrompt = '''
 Kamu adalah DIAN, Digital Intelligent Assistant Network.

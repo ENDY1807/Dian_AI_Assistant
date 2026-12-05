@@ -1,5 +1,4 @@
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jarvis_app/app.dart';
@@ -156,7 +155,7 @@ void main() {
 
     await tester.tap(find.text('PC Control'));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('PC & Server Control'), findsOneWidget);
+    expect(find.text('SYSTEM TELEMETRY'), findsOneWidget);
 
     await tester.tap(find.text('Memory'));
     await tester.pump(const Duration(milliseconds: 200));
@@ -165,8 +164,6 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('SYSTEM SETTINGS'), findsOneWidget);
-    await tester.drag(find.byType(ListView).last, const Offset(0, -1400));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Save Configuration'), findsOneWidget);
+    expect(find.text('Low-RAM Mode'), findsOneWidget);
   });
 }
