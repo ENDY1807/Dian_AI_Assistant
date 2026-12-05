@@ -156,28 +156,31 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
         settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
 
     if (backendUrl.isNotEmpty) {
-      final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
-      final resp = await http
-          .post(
-            Uri.parse('$backendUrl/api/v1/pc/wol'),
-            headers: {if (token.isNotEmpty) 'Authorization': 'Bearer $token'},
-          )
-          .timeout(const Duration(seconds: 6));
-      if (resp.statusCode >= 400) {
-        throw Exception('WoL failed: HTTP ${resp.statusCode}');
+      try {
+        final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
+        final resp = await http
+            .post(
+              Uri.parse('$backendUrl/api/v1/pc/wol'),
+              headers: {if (token.isNotEmpty) 'Authorization': 'Bearer $token'},
+            )
+            .timeout(const Duration(seconds: 4));
+        if (resp.statusCode < 400) {
+          final body = jsonDecode(resp.body) as Map<String, dynamic>;
+          final verified = (body['verified_online'] as bool?) ?? false;
+          await db.addActivityLog(
+            source: 'PC Control',
+            action: 'Sent WoL Magic Packet',
+            status: verified ? 'VERIFIED ON' : 'SENT (UNVERIFIED)',
+            detail: mac,
+          );
+          await refresh();
+          return verified
+              ? 'Magic Packet terkirim dan PC terverifikasi ONLINE.'
+              : 'Magic Packet terkirim ke $mac. Menunggu verifikasi PC online di jaringan.';
+        }
+      } catch (_) {
+        // Backend may live on the target PC itself; fall back to direct LAN UDP WoL.
       }
-      final body = jsonDecode(resp.body) as Map<String, dynamic>;
-      final verified = (body['verified_online'] as bool?) ?? false;
-      await db.addActivityLog(
-        source: 'PC Control',
-        action: 'Sent WoL Magic Packet',
-        status: verified ? 'VERIFIED ON' : 'SENT (UNVERIFIED)',
-        detail: mac,
-      );
-      await refresh();
-      return verified
-          ? 'Magic Packet terkirim dan PC terverifikasi ONLINE.'
-          : 'Magic Packet terkirim ke $mac. Menunggu verifikasi PC online di jaringan.';
     }
 
     // Local LAN UDP Magic Packet fallback
