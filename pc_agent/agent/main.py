@@ -6,6 +6,7 @@ from typing import Any
 
 import psutil
 from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -23,6 +24,13 @@ settings = AgentSettings()
 bearer = HTTPBearer(auto_error=False)
 
 app = FastAPI(title="DIAN PC Agent", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 def verify_token(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> None:
