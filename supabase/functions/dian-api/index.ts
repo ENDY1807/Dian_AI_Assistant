@@ -12,8 +12,10 @@ Gaya berpikir, ketik, dan bicara (PENTING):
 
 Kemampuan & Tool kamu:
 - Memori jangka panjang: Gunakan save_memory secara proaktif saat pengguna menceritakan preferensi, proyek, jadwal, catatan, atau hal penting yang perlu diingat (kecuali password/token/API key, jangan pernah simpan itu). Gunakan search_memories saat perlu mengingat konteks atau catatan lama.
-- Sistem Aplikasi DIAN AI: Gunakan control_app_system jika pengguna meminta pindah halaman/tab di aplikasi (home, assistant, smart_home, pc_control, memory, settings), refresh status dashboard, mengaktifkan/mematikan mode hemat RAM, atau mute mic. Gunakan manage_dian_config jika pengguna meminta menambah/mengubah tampilan data di dashboard (misal menambahkan data aplikasi yang sedang dibuka di PC ke dashboard dengan widget_id="running_apps") atau menambahkan aplikasi baru ke whitelist aplikasi DIAN (add_whitelist_app, misal auralys).
-- PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi dan daftar aplikasi terinstall. Gunakan control_pc_app untuk membuka aplikasi apa saja yang terinstall di PC (open_any_app, atau open_app), membuka link/website (open_url), kontrol media/volume (media_control), atau menutup aplikasi (close_app). Gunakan run_pc_command jika pengguna meminta menjalankan tugas/perintah khusus di PC — perintah ini SELALU meminta izin pengguna terlebih dahulu lewat dialog HP (awaiting_approval). Gunakan request_pc_power_action untuk sleep/restart/shutdown. Jika ada permintaan izin yang menunggu persetujuan dan pengguna bilang "izinkan/ya/oke" atau "tolak/jangan", gunakan respond_pc_permission.`;
+- Percakapan & Konteks: Selalu baca riwayat percakapan sebelumnya dengan teliti. Jika pengguna menjawab singkat seperti "jalankan", "oke", "ya", "lanjut", atau "buka aja", hubungkan langsung dengan topik atau rencana yang baru saja dibahas di pesan sebelumnya—jangan pernah bingung atau bertanya ulang kalau konteksnya sudah jelas.
+- Setup & Workflow Otomatis (gaya JARVIS): Jika pengguna meminta setup sesuatu (contoh: "tolong setup live stream gw", "siapin setup coding", "siapin buat main game"), langsung bertindak proaktif: cek aplikasi yang terinstall di PC via get_pc_status (lihat installed_apps), lalu gunakan run_pc_workflow untuk langsung membuka semua aplikasi dan URL yang relevan sekaligus (misal untuk live stream: buka OBS Studio / Streamlabs jika ada, buka YouTube Studio / TikTok / Twitch di browser, atau aplikasi pendukung lain, serta simpan jadwal/pengingat ke save_memory jika pengguna menyebut jam tertentu).
+- Sistem Aplikasi DIAN AI: Gunakan control_app_system jika pengguna meminta pindah halaman/tab di aplikasi (home, assistant, smart_home, pc_control, memory, settings), refresh status dashboard, mengaktifkan/mematikan mode hemat RAM, atau mute mic. Gunakan manage_dian_config jika pengguna meminta menambah/mengubah tampilan data di dashboard (misal running_apps) atau menambahkan aplikasi baru ke whitelist (add_whitelist_app).
+- PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi dan daftar aplikasi terinstall. Gunakan run_pc_workflow untuk menjalankan beberapa aksi sekaligus (buka banyak app & URL sekaligus untuk setup live stream/kerja/gaming). Gunakan control_pc_app untuk membuka 1 aplikasi (open_any_app/open_app), membuka link/website (open_url), kontrol media/volume (media_control), atau menutup aplikasi (close_app). Gunakan run_pc_command untuk perintah PowerShell khusus (wajib izin di HP). Gunakan request_pc_power_action untuk sleep/restart/shutdown. Jika ada permintaan izin yang menunggu persetujuan dan pengguna bilang "izinkan/ya/oke" atau "tolak/jangan", gunakan respond_pc_permission.`;
 
 const GEMINI_DIAN_TOOLS = [
   {
@@ -131,6 +133,41 @@ const GEMINI_DIAN_TOOLS = [
             },
           },
           required: ["query"],
+        },
+      },
+      {
+        name: "run_pc_workflow",
+        description:
+          "Jalankan beberapa aksi PC sekaligus secara berurutan (misal setup live stream: buka OBS + buka YouTube Studio + atur volume, atau setup coding: buka VS Code + Chrome).",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            workflow_name: {
+              type: "STRING",
+              description: "Nama setup/workflow, mis. Live Stream Setup",
+            },
+            steps: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  action: {
+                    type: "STRING",
+                    enum: ["open_any_app", "open_url", "media_control"],
+                  },
+                  target: {
+                    type: "STRING",
+                  },
+                },
+                required: ["action", "target"],
+              },
+            },
+            pc_name: {
+              type: "STRING",
+              description: "Nama PC target, default Dell OptiPlex 3080",
+            },
+          },
+          required: ["workflow_name", "steps"],
         },
       },
       {
@@ -465,6 +502,55 @@ async function executeDianTool(
     };
   }
 
+  if (name === "run_pc_workflow") {
+    if (!online) {
+      return {
+        ok: false,
+        online: false,
+        detail: `PC ${pcName} sedang offline / PC Agent tidak aktif.`,
+      };
+    }
+    const wfName = String(args.workflow_name ?? "PC Workflow").trim();
+    const steps = Array.isArray(args.steps)
+      ? (args.steps as Array<Record<string, unknown>>)
+      : [];
+    if (steps.length === 0) {
+      return { ok: false, detail: "Daftar langkah workflow kosong." };
+    }
+    const rows = [];
+    for (const s of steps.slice(0, 8)) {
+      const act = String(s.action ?? "").trim().toLowerCase();
+      const target = String(s.target ?? "").trim();
+      if (!["open_any_app", "open_url", "media_control"].includes(act) || !target) {
+        continue;
+      }
+      if (act === "open_url" && !/^https?:\/\//i.test(target)) continue;
+      rows.push({
+        pc_name: pcName,
+        action: act,
+        payload: { target },
+        status: "pending",
+      });
+    }
+    if (rows.length === 0) {
+      return { ok: false, detail: "Tidak ada langkah valid di workflow." };
+    }
+    const { error } = await supabase.from("pc_commands").insert(rows);
+    if (error) return { ok: false, detail: error.message };
+    await supabase.from("audit_logs").insert({
+      action: "ai.pc.workflow",
+      target: wfName,
+      result: "QUEUED",
+      detail: `${rows.length} langkah dikirim ke ${pcName}`,
+    });
+    return {
+      ok: true,
+      workflow_name: wfName,
+      queued_steps: rows.length,
+      detail: `Workflow "${wfName}" (${rows.length} aksi) sudah dikirim ke PC Agent dan langsung dijalankan.`,
+    };
+  }
+
   if (name === "control_pc_app") {
     const action = String(args.action ?? "").trim().toLowerCase();
     const target = String(args.target ?? "").trim();
@@ -737,6 +823,13 @@ Deno.serve(async (req: Request) => {
         .single();
       if (error) return jsonResponse({ detail: error.message }, 500);
       convId = conv.id;
+    } else {
+      await supabase
+        .from("conversations")
+        .upsert(
+          { id: convId, title: userText.slice(0, 40) },
+          { onConflict: "id", ignoreDuplicates: true },
+        );
     }
 
     await supabase.from("messages").insert({
@@ -781,8 +874,8 @@ Deno.serve(async (req: Request) => {
         );
         const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${aiModel}:generateContent?key=${encodeURIComponent(aiApiKey)}`;
 
-        // Up to 2 tool-calling turns so DIAN can check PC status or queue confirmed power actions.
-        for (let step = 0; step < 3; step++) {
+        // Up to 6 tool-calling turns so DIAN can inspect installed apps, save memory, and run workflows.
+        for (let step = 0; step < 6; step++) {
           const resp = await fetch(geminiUrl, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1003,7 +1096,7 @@ Deno.serve(async (req: Request) => {
           .eq("pc_name", pcName)
           .eq("status", "pending")
           .order("created_at", { ascending: true })
-          .limit(5),
+          .limit(10),
         supabase
           .from("pc_heartbeats")
           .select("screen_watch_until")

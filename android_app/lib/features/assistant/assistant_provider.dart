@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -98,11 +99,20 @@ class AssistantNotifier extends AsyncNotifier<AssistantState> {
     );
   }
 
+  static String _newUuidV4() {
+    final rng = Random();
+    final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+
   Future<void> createNewConversation() async {
     final current = state.value ?? const AssistantState();
     final db = ref.read(localDatabaseProvider);
     final now = DateTime.now();
-    final id = 'conv_${now.millisecondsSinceEpoch}';
+    final id = _newUuidV4();
     final conv = ConversationRecord(
       id: id,
       title: 'Percakapan Baru',
@@ -154,7 +164,7 @@ class AssistantNotifier extends AsyncNotifier<AssistantState> {
     final now = DateTime.now();
 
     if (convId == null) {
-      convId = 'conv_${now.millisecondsSinceEpoch}';
+      convId = _newUuidV4();
       final title = trimmed.length > 36 ? '${trimmed.substring(0, 36)}...' : trimmed;
       await db.upsertConversation(
         ConversationRecord(
