@@ -114,33 +114,43 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
     return _evaluate(settings);
   }
 
-  Future<void> refresh() async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+  Future<void> refresh({bool silent = false}) async {
+    if (!silent) {
+      state = const AsyncLoading();
+    }
+    try {
       final settings = await ref.read(settingsProvider.future);
       final result = await _evaluate(settings);
       final db = ref.read(localDatabaseProvider);
-      await db.addActivityLog(
-        source: 'System',
-        action: 'Refreshed dashboard status',
-        status: result.isNetworkOnline ? 'ONLINE' : 'OFFLINE',
-        detail: 'Network: ${result.networkLabel}',
-      );
+      if (!silent) {
+        await db.addActivityLog(
+          source: 'System',
+          action: 'Refreshed dashboard status',
+          status: result.isNetworkOnline ? 'ONLINE' : 'OFFLINE',
+          detail: 'Network: ${result.networkLabel}',
+        );
+      }
       final updatedLogs = await db.getRecentActivityLogs(limit: 8);
-      return SystemDashboardState(
-        networkLabel: result.networkLabel,
-        isNetworkOnline: result.isNetworkOnline,
-        aiBackendHealth: result.aiBackendHealth,
-        homeAssistantHealth: result.homeAssistantHealth,
-        pcHealth: result.pcHealth,
-        recentLogs: updatedLogs,
-        weather: result.weather,
-        aiUsage: result.aiUsage,
-        pcNotifications: result.pcNotifications,
-        pendingPermissions: result.pendingPermissions,
-        lastCheckedAt: result.lastCheckedAt,
+      state = AsyncData(
+        SystemDashboardState(
+          networkLabel: result.networkLabel,
+          isNetworkOnline: result.isNetworkOnline,
+          aiBackendHealth: result.aiBackendHealth,
+          homeAssistantHealth: result.homeAssistantHealth,
+          pcHealth: result.pcHealth,
+          recentLogs: updatedLogs,
+          weather: result.weather,
+          aiUsage: result.aiUsage,
+          pcNotifications: result.pcNotifications,
+          pendingPermissions: result.pendingPermissions,
+          lastCheckedAt: result.lastCheckedAt,
+        ),
       );
-    });
+    } catch (e, st) {
+      if (!silent) {
+        state = AsyncError(e, st);
+      }
+    }
   }
 
   Future<void> respondPermission(String id, bool approved) async {

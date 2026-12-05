@@ -15,20 +15,11 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _weatherCityCtrl = TextEditingController();
-  final _pcNameCtrl = TextEditingController();
-  final _pcIpCtrl = TextEditingController();
-  final _pcMacCtrl = TextEditingController();
-  final _pcTokenCtrl = TextEditingController();
   bool _hydrated = false;
-  bool _savingPc = false;
 
   @override
   void dispose() {
     _weatherCityCtrl.dispose();
-    _pcNameCtrl.dispose();
-    _pcIpCtrl.dispose();
-    _pcMacCtrl.dispose();
-    _pcTokenCtrl.dispose();
     super.dispose();
   }
 
@@ -49,9 +40,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       data: (settings) {
         if (!_hydrated) {
           _weatherCityCtrl.text = settings.weatherCity;
-          _pcNameCtrl.text = settings.pcName;
-          _pcIpCtrl.text = settings.pcIp;
-          _pcMacCtrl.text = settings.pcMac;
           _hydrated = true;
         }
         return ListView(
@@ -140,92 +128,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onChanged: (v) => ref
                         .read(settingsProvider.notifier)
                         .updatePerformanceFlags(offlineModeForced: v),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            JarvisCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Koneksi PC Target (Windows 11 / WoL)',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: JarvisColors.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _pcNameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Nama PC',
-                      hintText: 'Dell OptiPlex 3080',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _pcIpCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'IP Address PC (LAN / ZeroTier)',
-                      hintText: '192.168.1.6',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _pcMacCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'MAC Address PC (Wake-on-LAN)',
-                      hintText: '70:B5:E8:4C:3F:A2',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _pcTokenCtrl,
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: settings.hasPcAgentToken
-                          ? 'PC Agent Token (Tersimpan — isi untuk ganti)'
-                          : 'PC Agent Token',
-                      hintText: 'Samakan dengan PC_AGENT_TOKEN di pc_agent/.env',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: _savingPc
-                        ? null
-                        : () async {
-                            setState(() => _savingPc = true);
-                            try {
-                              await ref
-                                  .read(settingsProvider.notifier)
-                                  .saveConnectionSettings(
-                                    backendUrl: settings.backendUrl,
-                                    homeAssistantUrl: settings.homeAssistantUrl,
-                                    pcName: _pcNameCtrl.text,
-                                    pcIp: _pcIpCtrl.text,
-                                    pcMac: _pcMacCtrl.text,
-                                    pcAgentToken: _pcTokenCtrl.text,
-                                  );
-                              _pcTokenCtrl.clear();
-                              await ref
-                                  .read(homeStatusProvider.notifier)
-                                  .refresh();
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Koneksi PC disimpan & dicek.'),
-                                  ),
-                                );
-                              }
-                            } finally {
-                              if (mounted) setState(() => _savingPc = false);
-                            }
-                          },
-                    icon: const Icon(Icons.save_outlined),
-                    label: Text(_savingPc ? 'Menyimpan...' : 'Simpan Koneksi PC'),
                   ),
                 ],
               ),

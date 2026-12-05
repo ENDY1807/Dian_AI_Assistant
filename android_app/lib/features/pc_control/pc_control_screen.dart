@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,47 +19,23 @@ class PcControlScreen extends ConsumerStatefulWidget {
 
 class _PcControlScreenState extends ConsumerState<PcControlScreen> {
   int _section = 0; // 0 = PC Control, 1 = Server Management
-  bool _liveScreen = false;
-  Uint8List? _screenFrame;
-  Timer? _screenTimer;
-  bool _fetchingFrame = false;
-  final _typeCtrl = TextEditingController();
+  Timer? _telemetryTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    // Silent real-time telemetry refresh every 4 seconds (no loading spinner flicker).
+    _telemetryTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (mounted) {
+        ref.read(pcControlProvider.notifier).refresh(silent: true);
+      }
+    });
+  }
 
   @override
   void dispose() {
-    _screenTimer?.cancel();
-    _typeCtrl.dispose();
+    _telemetryTimer?.cancel();
     super.dispose();
-  }
-
-  Future<void> _fetchSingleFrame() async {
-    if (_fetchingFrame || !mounted) return;
-    _fetchingFrame = true;
-    try {
-      final bytes =
-          await ref.read(pcControlProvider.notifier).fetchScreenFrame();
-      if (mounted && bytes != null) {
-        setState(() => _screenFrame = bytes);
-      }
-    } finally {
-      _fetchingFrame = false;
-    }
-  }
-
-  void _toggleLiveScreen() {
-    if (_liveScreen) {
-      _screenTimer?.cancel();
-      setState(() => _liveScreen = false);
-    } else {
-      setState(() => _liveScreen = true);
-      _fetchSingleFrame();
-      _screenTimer?.cancel();
-      _screenTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
-        if (_liveScreen && mounted) {
-          _fetchSingleFrame();
-        }
-      });
-    }
   }
 
   Future<void> _confirmPowerAction(String action) async {
@@ -130,11 +105,6 @@ class _PcControlScreenState extends ConsumerState<PcControlScreen> {
                 onSelectionChanged: (s) => setState(() => _section = s.first),
               ),
               IconButton(
-                icon: const Icon(Icons.settings_outlined, color: JarvisColors.cyan),
-                tooltip: 'Atur Koneksi PC',
-                onPressed: widget.onOpenSettings,
-              ),
-              IconButton(
                 icon: const Icon(Icons.refresh, color: JarvisColors.cyan),
                 onPressed: () => ref.read(pcControlProvider.notifier).refresh(),
               ),
@@ -159,8 +129,8 @@ class _PcControlScreenState extends ConsumerState<PcControlScreen> {
                   title: 'PC & Server Control',
                   phaseLabel: 'TARGET PC',
                   description:
-                      'IP, MAC Address (WoL), atau DIAN Backend belum dikonfigurasi. Atur di Settings.',
-                  actionLabel: 'Configure Target PC',
+                      'PC Agent belum terhubung. Pastikan DIAN Backend atau PC Agent aktif.',
+                  actionLabel: 'Buka Settings',
                   onAction: widget.onOpenSettings,
                 );
               }
@@ -275,171 +245,6 @@ class _PcControlScreenState extends ConsumerState<PcControlScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'PC SCREEN MIRRORING',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.1,
-                                color: JarvisColors.cyan,
-                              ),
-                            ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  tooltip: 'Ambil 1 Frame',
-                                  onPressed:
-                                      pc.online ? _fetchSingleFrame : null,
-                                  icon: const Icon(Icons.camera_alt_outlined,
-                                      size: 20),
-                                ),
-                                FilledButton.tonalIcon(
-                                  onPressed:
-                                      pc.online ? _toggleLiveScreen : null,
-                                  icon: Icon(
-                                    _liveScreen
-                                        ? Icons.stop
-                                        : Icons.play_arrow,
-                                    size: 18,
-                                  ),
-                                  label: Text(_liveScreen ? 'Stop' : 'Live'),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        if (_screenFrame == null)
-                          Container(
-                            height: 160,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: JarvisColors.surface,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: JarvisColors.border),
-                            ),
-                            child: Text(
-                              pc.online
-                                  ? 'Tekan "Live" atau ikon kamera untuk melihat layar PC.'
-                                  : 'PC sedang offline.',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: JarvisColors.textSecondary,
-                              ),
-                            ),
-                          )
-                        else ...[
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: AspectRatio(
-                              aspectRatio: 16 / 9,
-                              child: LayoutBuilder(
-                                builder: (ctx, box) => GestureDetector(
-                                  onTapUp: (details) {
-                                    final xr = (details.localPosition.dx /
-                                            box.maxWidth)
-                                        .clamp(0.0, 1.0);
-                                    final yr = (details.localPosition.dy /
-                                            box.maxHeight)
-                                        .clamp(0.0, 1.0);
-                                    ref
-                                        .read(pcControlProvider.notifier)
-                                        .sendMirrorInput(
-                                      'click',
-                                      payload: {'x_ratio': xr, 'y_ratio': yr},
-                                    );
-                                  },
-                                  onLongPressStart: (details) {
-                                    final xr = (details.localPosition.dx /
-                                            box.maxWidth)
-                                        .clamp(0.0, 1.0);
-                                    final yr = (details.localPosition.dy /
-                                            box.maxHeight)
-                                        .clamp(0.0, 1.0);
-                                    ref
-                                        .read(pcControlProvider.notifier)
-                                        .sendMirrorInput(
-                                      'right_click',
-                                      payload: {'x_ratio': xr, 'y_ratio': yr},
-                                    );
-                                  },
-                                  child: Image.memory(
-                                    _screenFrame!,
-                                    gaplessPlayback: true,
-                                    fit: BoxFit.fill,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Ketuk layar untuk klik kiri • Tahan untuk klik kanan',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: JarvisColors.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _typeCtrl,
-                                  decoration: const InputDecoration(
-                                    hintText: 'Ketik teks ke PC...',
-                                    isDense: true,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              IconButton.filled(
-                                tooltip: 'Kirim Teks',
-                                onPressed: () {
-                                  final txt = _typeCtrl.text;
-                                  if (txt.isEmpty) return;
-                                  _typeCtrl.clear();
-                                  ref
-                                      .read(pcControlProvider.notifier)
-                                      .sendMirrorInput(
-                                    'type_text',
-                                    payload: {'text': txt},
-                                  );
-                                },
-                                icon: const Icon(Icons.send, size: 18),
-                              ),
-                              IconButton.outlined(
-                                tooltip: 'Enter',
-                                onPressed: () => ref
-                                    .read(pcControlProvider.notifier)
-                                    .sendMirrorInput('key_enter'),
-                                icon: const Icon(Icons.keyboard_return,
-                                    size: 18),
-                              ),
-                              IconButton.outlined(
-                                tooltip: 'Backspace',
-                                onPressed: () => ref
-                                    .read(pcControlProvider.notifier)
-                                    .sendMirrorInput('key_backspace'),
-                                icon: const Icon(Icons.backspace_outlined,
-                                    size: 18),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  JarvisCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
                         const Text(
                           'POWER MANAGEMENT (WITH CONFIRMATION)',
                           style: TextStyle(
@@ -528,7 +333,7 @@ class _ServersSection extends StatelessWidget {
     if (serversData == null) {
       return const JarvisCard(
         child: Text(
-          'Hubungkan DIAN Backend di Settings untuk memonitor Pterodactyl & Minecraft server.',
+          'Hubungkan DIAN Backend untuk memonitor Pterodactyl & Minecraft server.',
           style: TextStyle(color: JarvisColors.textSecondary),
         ),
       );

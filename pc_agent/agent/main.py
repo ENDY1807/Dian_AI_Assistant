@@ -1,8 +1,6 @@
 import asyncio
-import base64
 from contextlib import asynccontextmanager, suppress
 import ctypes
-from io import BytesIO
 import platform
 import secrets
 import subprocess
@@ -11,10 +9,8 @@ from typing import Any
 import webbrowser
 
 import httpx
-import mss
-from PIL import Image, ImageGrab
 import psutil
-from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
@@ -34,18 +30,6 @@ class AgentSettings(BaseSettings):
 
 settings = AgentSettings()
 bearer = HTTPBearer(auto_error=False)
-
-
-def _execute_windows_power(action: str) -> None:
-    if platform.system() != "Windows":
-        return
-    if action == "shutdown":
-        subprocess.Popen(["shutdown", "/s", "/t", "5"])
-    elif action == "restart":
-        subprocess.Popen(["shutdown", "/r", "/t", "5"])
-    elif action == "sleep":
-        subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
-
 
 ALLOWED_APPS: dict[str, list[str]] = {
     "chrome": ["cmd", "/c", "start", "", "chrome"],
@@ -72,6 +56,17 @@ ALLOWED_CLOSE_PROCS: dict[str, str] = {
     "spotify": "Spotify.exe",
     "discord": "Discord.exe",
 }
+
+
+def _execute_windows_power(action: str) -> None:
+    if platform.system() != "Windows":
+        return
+    if action == "shutdown":
+        subprocess.Popen(["shutdown", "/s", "/t", "5"])
+    elif action == "restart":
+        subprocess.Popen(["shutdown", "/r", "/t", "5"])
+    elif action == "sleep":
+        subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
 
 
 def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
@@ -113,78 +108,12 @@ def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
             user32.keybd_event(vk, 0, 0x0002, 0)
 
 
-def _execute_windows_input(action: str, payload: dict[str, Any]) -> None:
-    if platform.system() != "Windows":
-        return
-    user32 = ctypes.windll.user32
-    if action in {"click", "right_click", "double_click"}:
-        x_ratio = max(0.0, min(1.0, float(payload.get("x_ratio", 0.5))))
-        y_ratio = max(0.0, min(1.0, float(payload.get("y_ratio", 0.5))))
-        screen_w = user32.GetSystemMetrics(0)
-        screen_h = user32.GetSystemMetrics(1)
-        x = int(x_ratio * screen_w)
-        y = int(y_ratio * screen_h)
-        user32.SetCursorPos(x, y)
-        if action == "right_click":
-            user32.mouse_event(0x0008, 0, 0, 0, 0)  # RIGHTDOWN
-            user32.mouse_event(0x0010, 0, 0, 0, 0)  # RIGHTUP
-        elif action == "double_click":
-            for _ in range(2):
-                user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
-                user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
-        else:
-            user32.mouse_event(0x0002, 0, 0, 0, 0)
-            user32.mouse_event(0x0004, 0, 0, 0, 0)
-    elif action == "key_enter":
-        user32.keybd_event(0x0D, 0, 0, 0)
-        user32.keybd_event(0x0D, 0, 0x0002, 0)
-    elif action == "key_backspace":
-        user32.keybd_event(0x08, 0, 0, 0)
-        user32.keybd_event(0x08, 0, 0x0002, 0)
-    elif action == "type_text":
-        text = str(payload.get("text", ""))
-        for ch in text:
-            vk = user32.VkKeyScanW(ord(ch))
-            if vk == -1:
-                continue
-            shift = (vk & 0x0100) != 0
-            key_code = vk & 0xFF
-            if shift:
-                user32.keybd_event(0x10, 0, 0, 0)
-            user32.keybd_event(key_code, 0, 0, 0)
-            user32.keybd_event(key_code, 0, 0x0002, 0)
-            if shift:
-                user32.keybd_event(0x10, 0, 0x0002, 0)
-
-
-def _capture_screen_jpeg() -> bytes:
-    img: Image.Image | None = None
-    try:
-        with mss.mss() as sct:
-            monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
-            shot = sct.grab(monitor)
-            img = Image.frombytes("RGB", shot.size, shot.rgb)
-    except Exception:
-        img = ImageGrab.grab()
-
-    if img.width > 960:
-        ratio = 960 / img.width
-        img = img.resize(
-            (960, max(1, int(img.height * ratio))),
-            Image.Resampling.BILINEAR,
-        )
-    buf = BytesIO()
-    img.save(buf, format="JPEG", quality=55, optimize=True)
-    return buf.getvalue()
-
-
 async def _supabase_heartbeat_loop() -> None:
     url = settings.supabase_api_url.strip().rstrip("/")
     token = settings.supabase_api_token.strip()
     if not url or not token:
         return
 
-    watch_screen = False
     async with httpx.AsyncClient(timeout=8.0) as client:
         while True:
             try:
@@ -193,12 +122,6 @@ async def _supabase_heartbeat_loop() -> None:
                     "metrics": metrics(),
                     "notifications": notifications(),
                 }
-                if watch_screen:
-                    jpeg_bytes = await asyncio.to_thread(_capture_screen_jpeg)
-                    payload["screen_base64"] = base64.b64encode(jpeg_bytes).decode(
-                        "ascii"
-                    )
-
                 resp = await client.post(
                     f"{url}/pc/heartbeat",
                     headers={"Authorization": f"Bearer {token}"},
@@ -206,7 +129,6 @@ async def _supabase_heartbeat_loop() -> None:
                 )
                 if resp.status_code == 200:
                     data = resp.json()
-                    watch_screen = bool(data.get("watch_screen", False))
                     for cmd in data.get("commands", []):
                         act = str(cmd.get("action", "")).lower()
                         cmd_payload = cmd.get("payload") or {}
@@ -217,18 +139,9 @@ async def _supabase_heartbeat_loop() -> None:
                                 _execute_windows_app_action(act, cmd_payload)
                             except Exception:
                                 pass
-                        elif act in {
-                            "click",
-                            "right_click",
-                            "double_click",
-                            "type_text",
-                            "key_enter",
-                            "key_backspace",
-                        }:
-                            _execute_windows_input(act, cmd_payload)
             except Exception:
                 pass
-            await asyncio.sleep(2.0 if watch_screen else 3.0)
+            await asyncio.sleep(2.5)
 
 
 @asynccontextmanager
@@ -294,7 +207,7 @@ def metrics() -> dict[str, Any]:
     return {
         "hostname": platform.node(),
         "os": f"{platform.system()} {platform.release()}",
-        "cpu_percent": psutil.cpu_percent(interval=0.2),
+        "cpu_percent": psutil.cpu_percent(interval=0.1),
         "ram_percent": vm.percent,
         "ram_used_gb": round(vm.used / (1024**3), 2),
         "ram_total_gb": round(vm.total / (1024**3), 2),
@@ -352,39 +265,6 @@ def notifications() -> list[dict[str, Any]]:
             }
         )
     return alerts
-
-
-@app.get("/screen", dependencies=[Depends(verify_token)])
-def screen_capture() -> Response:
-    try:
-        jpeg_bytes = _capture_screen_jpeg()
-        return Response(content=jpeg_bytes, media_type="image/jpeg")
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=f"Screen capture unavailable (session locked or non-interactive): {exc}",
-        ) from exc
-
-
-class InputRequest(BaseModel):
-    action: str
-    payload: dict[str, Any] = {}
-
-
-@app.post("/input", dependencies=[Depends(verify_token)])
-def input_action(req: InputRequest) -> dict[str, str]:
-    act = req.action.strip().lower()
-    if act not in {
-        "click",
-        "right_click",
-        "double_click",
-        "type_text",
-        "key_enter",
-        "key_backspace",
-    }:
-        raise HTTPException(status_code=400, detail="Input action not allowed.")
-    _execute_windows_input(act, req.payload)
-    return {"status": "ok", "action": act}
 
 
 @app.post("/power", dependencies=[Depends(verify_token)])

@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -50,9 +49,25 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
   @override
   Future<PcStatusState> build() async => _fetchAll();
 
-  Future<void> refresh() async {
-    state = const AsyncLoading();
-    state = AsyncData(await _fetchAll());
+  Future<void> refresh({bool silent = false}) async {
+    if (!silent) {
+      state = const AsyncLoading();
+    }
+    try {
+      final next = await _fetchAll();
+      // During silent real-time polling, avoid flickering to offline on 1 transient error.
+      if (silent &&
+          !next.online &&
+          (state.value?.online ?? false) &&
+          (next.statusMessage?.contains('unreachable') ?? false)) {
+        return;
+      }
+      state = AsyncData(next);
+    } catch (e, st) {
+      if (!silent) {
+        state = AsyncError(e, st);
+      }
+    }
   }
 
   Future<PcStatusState> _fetchAll() async {
@@ -279,96 +294,5 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
       detail: settings.pcName,
     );
     await refresh();
-  }
-
-  /// Fetches a JPEG screenshot frame from LAN PC Agent or Supabase Relay.
-  Future<Uint8List?> fetchScreenFrame() async {
-    final settings = await ref.read(settingsProvider.future);
-    final secure = ref.read(secureStorageProvider);
-    final pcIp = settings.pcIp.trim();
-    final backendUrl =
-        settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
-
-    if (pcIp.isNotEmpty) {
-      final pcToken =
-          (await secure.read(AppConstants.securePcAgentToken)) ?? '';
-      try {
-        final resp = await http.get(
-          Uri.parse('http://$pcIp:8765/screen'),
-          headers: {if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken'},
-        ).timeout(const Duration(seconds: 2));
-        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
-          return resp.bodyBytes;
-        }
-      } catch (_) {}
-    }
-
-    if (backendUrl.isNotEmpty && AppConstants.isSupabaseUrl(backendUrl)) {
-      final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
-      if (token.isEmpty) return null;
-      final resp = await http.get(
-        Uri.parse(
-          '${AppConstants.backendEndpoint(backendUrl, '/pc/screen')}?pc_name=${Uri.encodeComponent(settings.pcName)}',
-        ),
-        headers: {'Authorization': 'Bearer $token'},
-      ).timeout(const Duration(seconds: 6));
-      if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body) as Map<String, dynamic>;
-        final b64 = (data['screen_base64'] ?? '') as String;
-        if (b64.isNotEmpty) {
-          return base64Decode(b64);
-        }
-      }
-    }
-    return null;
-  }
-
-  /// Sends mouse click or keyboard input to the mirrored PC via LAN or Supabase Relay.
-  Future<void> sendMirrorInput(
-    String action, {
-    Map<String, dynamic> payload = const {},
-  }) async {
-    final settings = await ref.read(settingsProvider.future);
-    final secure = ref.read(secureStorageProvider);
-    final pcIp = settings.pcIp.trim();
-    final backendUrl =
-        settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
-
-    if (pcIp.isNotEmpty) {
-      final pcToken =
-          (await secure.read(AppConstants.securePcAgentToken)) ?? '';
-      try {
-        final resp = await http
-            .post(
-              Uri.parse('http://$pcIp:8765/input'),
-              headers: {
-                'Content-Type': 'application/json',
-                if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken',
-              },
-              body: jsonEncode({'action': action, 'payload': payload}),
-            )
-            .timeout(const Duration(seconds: 2));
-        if (resp.statusCode < 400) return;
-      } catch (_) {}
-    }
-
-    if (backendUrl.isNotEmpty && AppConstants.isSupabaseUrl(backendUrl)) {
-      final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
-      if (token.isEmpty) return;
-      await http
-          .post(
-            Uri.parse(AppConstants.backendEndpoint(backendUrl, '/pc/input')),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-            body: jsonEncode({
-              'pc_name': settings.pcName,
-              'action': action,
-              'payload': payload,
-            }),
-          )
-          .timeout(const Duration(seconds: 4));
-    }
   }
 }

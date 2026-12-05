@@ -33,11 +33,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    // Auto-poll every 12s so PC status updates to ONLINE and permission alerts pop up automatically.
-    _autoSyncTimer = Timer.periodic(const Duration(seconds: 12), (_) {
+    // Silent background auto-poll every 4s for real-time telemetry & permission alerts without UI flicker.
+    _autoSyncTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (!mounted) return;
-      ref.read(homeStatusProvider.notifier).refresh();
-      ref.read(pcControlProvider.notifier).refresh();
+      ref.read(homeStatusProvider.notifier).refresh(silent: true);
+      ref.read(pcControlProvider.notifier).refresh(silent: true);
     });
   }
 

@@ -12,7 +12,7 @@ Gaya berpikir, ketik, dan bicara (PENTING):
 
 Kemampuan & Tool kamu:
 - Memori jangka panjang: Gunakan save_memory secara proaktif saat pengguna menceritakan preferensi, proyek, jadwal, catatan, atau hal penting yang perlu diingat (kecuali password/token/API key, jangan pernah simpan itu). Gunakan search_memories saat perlu mengingat konteks atau catatan lama.
-- PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi. Gunakan control_pc_app untuk membuka aplikasi (chrome, edge, notepad, calculator, explorer, vscode, spotify, whatsapp, discord, settings, taskmgr), membuka link/website (misal youtube/google), atau kontrol media/volume (volume_up, volume_down, volume_mute, play_pause, next_track, prev_track). Gunakan request_pc_power_action untuk sleep/restart/shutdown, dan WAJIB minta konfirmasi pengguna dulu (confirmed=false dulu, baru confirmed=true setelah pengguna setuju).`;
+- PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi. Gunakan control_pc_app untuk membuka aplikasi (chrome, edge, notepad, calculator, explorer, vscode, spotify, whatsapp, discord, settings, taskmgr), membuka link/website (misal youtube/google), atau kontrol media/volume (volume_up, volume_down, volume_mute, play_pause, next_track, prev_track). Gunakan request_pc_power_action untuk sleep/restart/shutdown. Jika ada permintaan izin yang menunggu persetujuan dan pengguna bilang "izinkan/ya/oke" atau "tolak/jangan", gunakan respond_pc_permission.`;
 
 const GEMINI_DIAN_TOOLS = [
   {
@@ -89,6 +89,25 @@ const GEMINI_DIAN_TOOLS = [
             },
           },
           required: ["action", "target"],
+        },
+      },
+      {
+        name: "respond_pc_permission",
+        description:
+          "Setujui atau tolak permintaan izin aksi PC yang sedang menunggu persetujuan (awaiting_approval) berdasarkan jawaban suara/chat pengguna.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            approved: {
+              type: "BOOLEAN",
+              description: "True jika pengguna mengizinkan, false jika menolak.",
+            },
+            pc_name: {
+              type: "STRING",
+              description: "Nama PC target, default Dell OptiPlex 3080",
+            },
+          },
+          required: ["approved"],
         },
       },
       {
@@ -181,8 +200,37 @@ async function executeDianTool(
     .maybeSingle();
 
   const online = Boolean(
-    hb && Date.now() - new Date(hb.updated_at).getTime() <= 30_000,
+    hb && Date.now() - new Date(hb.updated_at).getTime() <= 45_000,
   );
+
+  if (name === "respond_pc_permission") {
+    const approved = Boolean(args.approved);
+    const { data: latest } = await supabase
+      .from("pc_commands")
+      .select("id, action")
+      .eq("pc_name", pcName)
+      .eq("status", "awaiting_approval")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!latest) {
+      return { ok: false, detail: "Tidak ada permintaan izin yang sedang menunggu." };
+    }
+    const nextStatus = approved ? "pending" : "rejected";
+    const { error } = await supabase
+      .from("pc_commands")
+      .update({ status: nextStatus })
+      .eq("id", latest.id);
+    if (error) return { ok: false, detail: error.message };
+    return {
+      ok: true,
+      action: latest.action,
+      approved,
+      detail: approved
+        ? `Izin untuk ${latest.action} disetujui dan langsung dijalankan.`
+        : `Permintaan ${latest.action} ditolak.`,
+    };
+  }
 
   if (name === "get_pc_status") {
     if (!hb) {
@@ -794,7 +842,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const ageMs = Date.now() - new Date(hb.updated_at).getTime();
-    const online = ageMs <= 30_000;
+    const online = ageMs <= 45_000;
     const m = (hb.metrics ?? {}) as Record<string, unknown>;
     return jsonResponse({
       ...m,
@@ -814,7 +862,7 @@ Deno.serve(async (req: Request) => {
       .eq("pc_name", pcName)
       .maybeSingle();
 
-    if (!hb || Date.now() - new Date(hb.updated_at).getTime() > 30_000) {
+    if (!hb || Date.now() - new Date(hb.updated_at).getTime() > 45_000) {
       return jsonResponse([
         {
           id: "pc-offline",
