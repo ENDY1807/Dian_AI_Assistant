@@ -82,4 +82,17 @@ Identitas kamu adalah DIAN. Pertahankan konsistensi nama, kepribadian, dan gaya 
   static const String secureBackendToken = 'dian_backend_token';
   static const String secureHomeAssistantToken = 'dian_ha_token';
   static const String securePcAgentToken = 'dian_pc_agent_token';
+
+  /// Builds the proper endpoint URL for either Supabase Edge Functions or FastAPI.
+  static bool isSupabaseUrl(String baseUrl) =>
+      baseUrl.contains('/functions/v1/');
+
+  static String backendEndpoint(String baseUrl, String path) {
+    final clean = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final normalizedPath = path.startsWith('/') ? path : '/$path';
+    if (isSupabaseUrl(clean)) {
+      return '$clean$normalizedPath';
+    }
+    return '$clean/api/v1$normalizedPath';
+  }
 }

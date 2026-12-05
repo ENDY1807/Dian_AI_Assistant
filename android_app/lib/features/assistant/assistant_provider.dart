@@ -260,76 +260,87 @@ class AssistantNotifier extends AsyncNotifier<AssistantState> {
     required String message,
     required void Function(String partial) onChunk,
   }) async {
-    // Prefer WebSocket streaming, fall back to REST /api/v1/chat/send if WS fails.
-    try {
-      final wsBase = baseUrl.startsWith('https://')
-          ? baseUrl.replaceFirst('https://', 'wss://')
-          : baseUrl.replaceFirst('http://', 'ws://');
-      final uri = Uri.parse(
-        '$wsBase/ws/chat/$conversationId?token=${Uri.encodeComponent(token)}',
-      );
-      final channel = WebSocketChannel.connect(uri);
-      await channel.ready.timeout(const Duration(seconds: 4));
+    // Prefer WebSocket streaming for FastAPI; use REST directly for Supabase Edge Functions.
+    if (!AppConstants.isSupabaseUrl(baseUrl)) {
+      try {
+        final wsBase = baseUrl.startsWith('https://')
+            ? baseUrl.replaceFirst('https://', 'wss://')
+            : baseUrl.replaceFirst('http://', 'ws://');
+        final uri = Uri.parse(
+          '$wsBase/ws/chat/$conversationId?token=${Uri.encodeComponent(token)}',
+        );
+        final channel = WebSocketChannel.connect(uri);
+        await channel.ready.timeout(const Duration(seconds: 4));
 
-      final completer = Completer<String>();
-      final buffer = StringBuffer();
+        final completer = Completer<String>();
+        final buffer = StringBuffer();
 
-      final sub = channel.stream.listen(
-        (raw) {
-          final decoded = jsonDecode(raw as String) as Map<String, dynamic>;
-          final type = decoded['type'];
-          if (type == 'chunk') {
-            buffer.write(decoded['content'] ?? '');
-            onChunk(buffer.toString());
-          } else if (type == 'done') {
-            if (!completer.isCompleted) {
-              completer.complete(
-                (decoded['content'] as String?) ?? buffer.toString(),
-              );
+        final sub = channel.stream.listen(
+          (raw) {
+            final decoded = jsonDecode(raw as String) as Map<String, dynamic>;
+            final type = decoded['type'];
+            if (type == 'chunk') {
+              buffer.write(decoded['content'] ?? '');
+              onChunk(buffer.toString());
+            } else if (type == 'done') {
+              if (!completer.isCompleted) {
+                completer.complete(
+                  (decoded['content'] as String?) ?? buffer.toString(),
+                );
+              }
+            } else if (type == 'error') {
+              if (!completer.isCompleted) {
+                completer.completeError(
+                  Exception(decoded['detail'] ?? 'AI error'),
+                );
+              }
             }
-          } else if (type == 'error') {
+          },
+          onError: (err) {
+            if (!completer.isCompleted) completer.completeError(err);
+          },
+          onDone: () {
             if (!completer.isCompleted) {
               completer.completeError(
-                Exception(decoded['detail'] ?? 'AI error'),
-              );
+                  Exception('WebSocket closed unexpectedly'));
             }
-          }
-        },
-        onError: (err) {
-          if (!completer.isCompleted) completer.completeError(err);
-        },
-        onDone: () {
-          if (!completer.isCompleted) {
-            completer.completeError(Exception('WebSocket closed unexpectedly'));
-          }
-        },
-      );
+          },
+        );
 
-      channel.sink.add(jsonEncode({'message': message}));
-      final result = await completer.future.timeout(const Duration(seconds: 35));
-      await sub.cancel();
-      await channel.sink.close();
-      return result;
-    } catch (_) {
-      final resp = await http
-          .post(
-            Uri.parse('$baseUrl/api/v1/chat/send'),
-            headers: {
-              'Content-Type': 'application/json',
-              if (token.isNotEmpty) 'Authorization': 'Bearer $token',
-            },
-            body: jsonEncode({
-              'conversation_id': conversationId,
-              'message': message,
-            }),
-          )
-          .timeout(const Duration(seconds: 35));
-      if (resp.statusCode >= 400) {
-        throw Exception('HTTP ${resp.statusCode}: ${resp.body}');
+        channel.sink.add(jsonEncode({'message': message}));
+        final result =
+            await completer.future.timeout(const Duration(seconds: 35));
+        await sub.cancel();
+        await channel.sink.close();
+        return result;
+      } catch (_) {
+        // Fall back to REST below.
       }
-      final data = jsonDecode(resp.body) as Map<String, dynamic>;
-      final msg = data['message'] as Map<String, dynamic>;
-      return msg['content'] as String;
     }
+
+    final isUuid = RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    ).hasMatch(conversationId);
+    final endpoint = AppConstants.backendEndpoint(baseUrl, '/chat/send');
+    final resp = await http
+        .post(
+          Uri.parse(endpoint),
+          headers: {
+            'Content-Type': 'application/json',
+            if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({
+            if (!AppConstants.isSupabaseUrl(baseUrl) || isUuid)
+              'conversation_id': conversationId,
+            'message': message,
+          }),
+        )
+        .timeout(const Duration(seconds: 35));
+    if (resp.statusCode >= 400) {
+      throw Exception('HTTP ${resp.statusCode}: ${resp.body}');
+    }
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final msg = data['message'] as Map<String, dynamic>;
+    return msg['content'] as String;
   }
 }

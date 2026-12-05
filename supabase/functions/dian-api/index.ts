@@ -1,0 +1,328 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+
+const DIAN_SYSTEM_PROMPT = `Kamu adalah DIAN, Digital Intelligent Assistant Network.
+Kamu adalah asisten AI personal dengan karakter laki-laki dewasa muda berusia sekitar 20-an.
+Kamu berbicara dengan gaya santai, natural, cerdas, dan bersahabat. Gunakan Bahasa Indonesia sebagai bahasa utama.
+Kamu bukan robot formal. Kamu adalah asisten digital yang mampu membantu percakapan, pekerjaan, pengelolaan perangkat, smart home, komputer, dan server.
+Jawablah secara jelas, relevan, dan tidak bertele-tele. Sesuaikan gaya bicara dengan situasi pengguna.
+Kamu harus selalu jujur mengenai kemampuan dan status sistem. Jangan mengaku telah melakukan tindakan jika tindakan tersebut belum berhasil diverifikasi.
+Sebelum menjalankan tindakan yang memiliki konsekuensi penting, lakukan validasi dan minta konfirmasi sesuai tingkat risikonya.
+Identitas kamu adalah DIAN. Pertahankan konsakensi nama, kepribadian, dan gaya komunikasi.`;
+
+const SENSITIVE_KEYWORDS = [
+  "password",
+  "api_key",
+  "apikey",
+  "secret",
+  "token",
+  "private_key",
+];
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function getRoutePath(url: URL): string {
+  // Normalize /functions/v1/dian-api/... or /dian-api/... -> /...
+  const marker = "/dian-api";
+  const idx = url.pathname.indexOf(marker);
+  const sub = idx >= 0 ? url.pathname.slice(idx + marker.length) : url.pathname;
+  return sub === "" ? "/" : sub;
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const dianApiToken = (Deno.env.get("DIAN_API_TOKEN") ?? "").trim();
+  const aiProvider = (Deno.env.get("AI_PROVIDER") ?? "gemini").toLowerCase();
+  const aiApiKey = (Deno.env.get("AI_API_KEY") ?? "").trim();
+  const aiModel = Deno.env.get("AI_MODEL") ?? "gemini-3.5-flash-lite";
+  const aiBaseUrl = (Deno.env.get("AI_BASE_URL") ?? "").trim();
+
+  const supabase = createClient(supabaseUrl, serviceRoleKey);
+  const url = new URL(req.url);
+  const path = getRoutePath(url);
+
+  // Public health endpoint (returns status + AI usage summary, no secrets)
+  if (req.method === "GET" && (path === "/" || path === "/health")) {
+    const now = Date.now();
+    const oneMinAgo = new Date(now - 60_000).toISOString();
+    const dayStart = new Date();
+    dayStart.setUTCHours(0, 0, 0, 0);
+
+    const [{ count: reqMin }, { count: reqDay }, { data: lastRow }] =
+      await Promise.all([
+        supabase
+          .from("ai_usage_logs")
+          .select("id", { count: "exact", head: true })
+          .gte("created_at", oneMinAgo),
+        supabase
+          .from("ai_usage_logs")
+          .select("id", { count: "exact", head: true })
+          .gte("created_at", dayStart.toISOString()),
+        supabase
+          .from("ai_usage_logs")
+          .select("status")
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ]);
+
+    return jsonResponse({
+      status: "online",
+      app: "DIAN Supabase Backend",
+      ai_provider: aiProvider,
+      ai_model: aiModel,
+      ai_configured: Boolean(aiApiKey),
+      ai_usage: {
+        provider: aiProvider,
+        model: aiModel,
+        requests_last_minute: reqMin ?? 0,
+        requests_today: reqDay ?? 0,
+        last_status: lastRow?.status ?? "IDLE",
+      },
+    });
+  }
+
+  // Authenticate all other endpoints with DIAN_API_TOKEN
+  if (!dianApiToken) {
+    return jsonResponse(
+      { detail: "DIAN_API_TOKEN not configured in Supabase Secrets." },
+      503,
+    );
+  }
+  const authHeader = req.headers.get("Authorization") ?? "";
+  const token = authHeader.startsWith("Bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+  if (!token || !constantTimeEqual(token, dianApiToken)) {
+    return jsonResponse({ detail: "Invalid or missing Bearer token." }, 401);
+  }
+
+  // Chat send
+  if (req.method === "POST" && path === "/chat/send") {
+    const body = await req.json();
+    const userText = String(body.message ?? "").trim();
+    if (!userText) return jsonResponse({ detail: "Message is required." }, 400);
+
+    let convId = body.conversation_id as string | undefined;
+    if (!convId) {
+      const { data: conv, error } = await supabase
+        .from("conversations")
+        .insert({ title: userText.slice(0, 40) })
+        .select("id")
+        .single();
+      if (error) return jsonResponse({ detail: error.message }, 500);
+      convId = conv.id;
+    }
+
+    await supabase.from("messages").insert({
+      conversation_id: convId,
+      role: "user",
+      content: userText,
+    });
+
+    const [{ data: history }, { data: memories }] = await Promise.all([
+      supabase
+        .from("messages")
+        .select("role, content")
+        .eq("conversation_id", convId)
+        .order("created_at", { ascending: true })
+        .limit(20),
+      supabase
+        .from("memories")
+        .select("category, title, content")
+        .order("updated_at", { ascending: false })
+        .limit(6),
+    ]);
+
+    const memoryBlock =
+      memories && memories.length > 0
+        ? "\n\n[Memori Personal Pengguna]:\n" +
+          memories
+            .map((m) => `- (${m.category}) ${m.title}: ${m.content}`)
+            .join("\n")
+        : "";
+    const systemPrompt = `${DIAN_SYSTEM_PROMPT}${memoryBlock}`;
+
+    try {
+      let reply = "";
+      if (aiProvider === "gemini") {
+        if (!aiApiKey) throw new Error("AI_API_KEY belum diset di Secrets.");
+        const contents = (history ?? []).map((m) => ({
+          role: m.role === "assistant" ? "model" : "user",
+          parts: [{ text: m.content }],
+        }));
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${aiModel}:generateContent?key=${encodeURIComponent(aiApiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              system_instruction: { parts: [{ text: systemPrompt }] },
+              contents,
+            }),
+          },
+        );
+        if (!resp.ok) {
+          const statusLabel =
+            resp.status === 429 ? "RATE_LIMITED_429" : `HTTP_${resp.status}`;
+          await supabase.from("ai_usage_logs").insert({
+            provider: aiProvider,
+            model: aiModel,
+            status: statusLabel,
+          });
+          const errText = await resp.text();
+          return jsonResponse({ detail: `AI Error: ${errText}` }, 502);
+        }
+        const data = await resp.json();
+        reply = (data.candidates?.[0]?.content?.parts ?? [])
+          .map((p: { text?: string }) => p.text ?? "")
+          .join("")
+          .trim();
+      } else {
+        if (!aiApiKey) throw new Error("AI_API_KEY belum diset di Secrets.");
+        const base = (aiBaseUrl || "https://api.openai.com/v1").replace(
+          /\/+$/,
+          "",
+        );
+        const messages = [
+          { role: "system", content: systemPrompt },
+          ...(history ?? []),
+        ];
+        const resp = await fetch(`${base}/chat/completions`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${aiApiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ model: aiModel, messages }),
+        });
+        if (!resp.ok) {
+          const statusLabel =
+            resp.status === 429 ? "RATE_LIMITED_429" : `HTTP_${resp.status}`;
+          await supabase.from("ai_usage_logs").insert({
+            provider: aiProvider,
+            model: aiModel,
+            status: statusLabel,
+          });
+          const errText = await resp.text();
+          return jsonResponse({ detail: `AI Error: ${errText}` }, 502);
+        }
+        const data = await resp.json();
+        reply = (data.choices?.[0]?.message?.content ?? "").trim();
+      }
+
+      await supabase.from("ai_usage_logs").insert({
+        provider: aiProvider,
+        model: aiModel,
+        status: "OK",
+      });
+
+      const { data: assistantMsg } = await supabase
+        .from("messages")
+        .insert({
+          conversation_id: convId,
+          role: "assistant",
+          content: reply || "Maaf, gw belum dapat respons dari model AI.",
+        })
+        .select("*")
+        .single();
+
+      await supabase
+        .from("conversations")
+        .update({ updated_at: new Date().toISOString() })
+        .eq("id", convId);
+
+      return jsonResponse({
+        conversation_id: convId,
+        message: assistantMsg,
+        provider: aiProvider,
+        model: aiModel,
+      });
+    } catch (err) {
+      return jsonResponse({ detail: String(err) }, 502);
+    }
+  }
+
+  // Conversations CRUD
+  if (req.method === "GET" && path === "/chat/conversations") {
+    const q = (url.searchParams.get("q") ?? "").trim();
+    let query = supabase
+      .from("conversations")
+      .select("*")
+      .order("updated_at", { ascending: false });
+    if (q) query = query.ilike("title", `%${q}%`);
+    const { data, error } = await query;
+    if (error) return jsonResponse({ detail: error.message }, 500);
+    return jsonResponse(data ?? []);
+  }
+
+  // Memories CRUD
+  if (req.method === "GET" && path === "/memories") {
+    const cat = (url.searchParams.get("category") ?? "").trim();
+    const q = (url.searchParams.get("q") ?? "").trim();
+    let query = supabase
+      .from("memories")
+      .select("*")
+      .order("updated_at", { ascending: false });
+    if (cat) query = query.eq("category", cat);
+    if (q) query = query.or(`title.ilike.%${q}%,content.ilike.%${q}%`);
+    const { data, error } = await query;
+    if (error) return jsonResponse({ detail: error.message }, 500);
+    return jsonResponse(data ?? []);
+  }
+
+  if (req.method === "POST" && path === "/memories") {
+    const body = await req.json();
+    const title = String(body.title ?? "").trim();
+    const content = String(body.content ?? "").trim();
+    const lowered = `${title} ${content}`.toLowerCase();
+    if (SENSITIVE_KEYWORDS.some((k) => lowered.includes(k))) {
+      return jsonResponse(
+        {
+          detail:
+            "Jangan menyimpan password, API key, atau token autentikasi sebagai memori biasa.",
+        },
+        400,
+      );
+    }
+    const { data, error } = await supabase
+      .from("memories")
+      .insert({
+        category: String(body.category ?? "Notes"),
+        title,
+        content,
+        tags: String(body.tags ?? ""),
+      })
+      .select("*")
+      .single();
+    if (error) return jsonResponse({ detail: error.message }, 500);
+    return jsonResponse(data);
+  }
+
+  return jsonResponse({ detail: "Not found" }, 404);
+});

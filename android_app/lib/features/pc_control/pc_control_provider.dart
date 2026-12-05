@@ -78,7 +78,7 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
     Map<String, dynamic>? serversData;
     String? msg;
 
-    if (backendUrl.isNotEmpty) {
+    if (backendUrl.isNotEmpty && !AppConstants.isSupabaseUrl(backendUrl)) {
       final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
       final headers = {
         if (token.isNotEmpty) 'Authorization': 'Bearer $token',
@@ -155,7 +155,7 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
     final backendUrl =
         settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
 
-    if (backendUrl.isNotEmpty) {
+    if (backendUrl.isNotEmpty && !AppConstants.isSupabaseUrl(backendUrl)) {
       try {
         final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
         final resp = await http
@@ -218,7 +218,7 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
     final backendUrl =
         settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
 
-    if (backendUrl.isNotEmpty) {
+    if (backendUrl.isNotEmpty && !AppConstants.isSupabaseUrl(backendUrl)) {
       final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
       final resp = await http
           .post(

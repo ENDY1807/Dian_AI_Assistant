@@ -1,0 +1,4 @@
+project_id = "dian-ai"
+
+[functions.dian-api]
+verify_jwt = false

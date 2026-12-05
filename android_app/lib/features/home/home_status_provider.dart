@@ -152,9 +152,12 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
           ? ConnectionHealth.unconfigured
           : ConnectionHealth.offline;
     } else {
+      final healthSuffix = AppConstants.isSupabaseUrl(settings.backendUrl)
+          ? '/health'
+          : '/api/v1/health';
       aiHealth = await checker.probeEndpoint(
         settings.backendUrl,
-        healthPath: '/api/v1/health',
+        healthPath: healthSuffix,
       );
       haHealth = await checker.probeEndpoint(
         settings.homeAssistantUrl,
@@ -207,7 +210,7 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
   Future<AiUsageInfo?> _fetchAiUsage(String backendUrl) async {
     try {
       final resp = await http
-          .get(Uri.parse('$backendUrl/api/v1/health'))
+          .get(Uri.parse(AppConstants.backendEndpoint(backendUrl, '/health')))
           .timeout(const Duration(seconds: 4));
       if (resp.statusCode != 200) return null;
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
@@ -233,7 +236,9 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
     required String pcToken,
   }) async {
     try {
-      if (backendUrl.isNotEmpty && backendToken.isNotEmpty) {
+      if (backendUrl.isNotEmpty &&
+          backendToken.isNotEmpty &&
+          !AppConstants.isSupabaseUrl(backendUrl)) {
         final resp = await http.get(
           Uri.parse('$backendUrl/api/v1/pc/notifications'),
           headers: {'Authorization': 'Bearer $backendToken'},
