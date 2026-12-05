@@ -1,0 +1,149 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/constants/app_constants.dart';
+import '../../core/database/local_database.dart';
+import '../../core/network/connectivity_service.dart';
+import '../../core/security/secure_storage_service.dart';
+import 'settings_model.dart';
+
+final localDatabaseProvider = Provider<LocalDatabase>((ref) {
+  return LocalDatabase();
+});
+
+final secureStorageProvider = Provider<SecureKeyStore>((ref) {
+  return SecureStorageService();
+});
+
+final healthCheckerProvider = Provider<SystemHealthChecker>((ref) {
+  return SystemHealthChecker();
+});
+
+final settingsProvider =
+    AsyncNotifierProvider<SettingsNotifier, JarvisSettings>(
+  SettingsNotifier.new,
+);
+
+/// Manages persisted application settings and encrypted tokens.
+class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
+  @override
+  Future<JarvisSettings> build() async {
+    return _loadSettings();
+  }
+
+  Future<JarvisSettings> _loadSettings() async {
+    final db = ref.read(localDatabaseProvider);
+    final secure = ref.read(secureStorageProvider);
+
+    final map = await db.getAllSettings();
+    final hasBackendToken =
+        await secure.containsKey(AppConstants.secureBackendToken);
+    final hasHaToken =
+        await secure.containsKey(AppConstants.secureHomeAssistantToken);
+    final hasPcToken =
+        await secure.containsKey(AppConstants.securePcAgentToken);
+
+    return JarvisSettings(
+      backendUrl: map[AppConstants.keyBackendUrl] ?? '',
+      homeAssistantUrl: map[AppConstants.keyHomeAssistantUrl] ?? '',
+      pcName: map[AppConstants.keyPcName] ?? 'Dell OptiPlex 3080',
+      pcIp: map[AppConstants.keyPcIp] ?? '',
+      pcMac: map[AppConstants.keyPcMac] ?? '',
+      lowRamMode: (map[AppConstants.keyLowRamMode] ?? 'true') == 'true',
+      reduceAnimations:
+          (map[AppConstants.keyReduceAnimations] ?? 'false') == 'true',
+      offlineModeForced:
+          (map[AppConstants.keyOfflineModeForced] ?? 'false') == 'true',
+      hasBackendToken: hasBackendToken,
+      hasHomeAssistantToken: hasHaToken,
+      hasPcAgentToken: hasPcToken,
+    );
+  }
+
+  Future<void> saveConnectionSettings({
+    required String backendUrl,
+    required String homeAssistantUrl,
+    required String pcName,
+    required String pcIp,
+    required String pcMac,
+    String? backendToken,
+    String? homeAssistantToken,
+    String? pcAgentToken,
+  }) async {
+    final db = ref.read(localDatabaseProvider);
+    final secure = ref.read(secureStorageProvider);
+
+    await db.setSetting(AppConstants.keyBackendUrl, backendUrl.trim());
+    await db.setSetting(
+        AppConstants.keyHomeAssistantUrl, homeAssistantUrl.trim());
+    await db.setSetting(
+      AppConstants.keyPcName,
+      pcName.trim().isEmpty ? 'Dell OptiPlex 3080' : pcName.trim(),
+    );
+    await db.setSetting(AppConstants.keyPcIp, pcIp.trim());
+    await db.setSetting(AppConstants.keyPcMac, pcMac.trim().toUpperCase());
+
+    if (backendToken != null && backendToken.trim().isNotEmpty) {
+      await secure.write(
+          AppConstants.secureBackendToken, backendToken.trim());
+    }
+    if (homeAssistantToken != null && homeAssistantToken.trim().isNotEmpty) {
+      await secure.write(
+          AppConstants.secureHomeAssistantToken, homeAssistantToken.trim());
+    }
+    if (pcAgentToken != null && pcAgentToken.trim().isNotEmpty) {
+      await secure.write(
+          AppConstants.securePcAgentToken, pcAgentToken.trim());
+    }
+
+    await db.addActivityLog(
+      source: 'Settings',
+      action: 'Updated connection configuration',
+      status: 'SUCCESS',
+      detail: backendUrl.trim().isEmpty ? 'Local-only mode' : backendUrl.trim(),
+    );
+
+    state = AsyncData(await _loadSettings());
+  }
+
+  Future<void> clearToken(String secureKey, String label) async {
+    final db = ref.read(localDatabaseProvider);
+    final secure = ref.read(secureStorageProvider);
+    await secure.delete(secureKey);
+    await db.addActivityLog(
+      source: 'Security',
+      action: 'Cleared $label token',
+      status: 'SUCCESS',
+    );
+    state = AsyncData(await _loadSettings());
+  }
+
+  Future<void> updatePerformanceFlags({
+    bool? lowRamMode,
+    bool? reduceAnimations,
+    bool? offlineModeForced,
+  }) async {
+    final db = ref.read(localDatabaseProvider);
+    if (lowRamMode != null) {
+      await db.setSetting(AppConstants.keyLowRamMode, lowRamMode.toString());
+    }
+    if (reduceAnimations != null) {
+      await db.setSetting(
+          AppConstants.keyReduceAnimations, reduceAnimations.toString());
+    }
+    if (offlineModeForced != null) {
+      await db.setSetting(
+          AppConstants.keyOfflineModeForced, offlineModeForced.toString());
+    }
+    await db.addActivityLog(
+      source: 'Settings',
+      action: 'Updated device optimization flags',
+      status: 'SUCCESS',
+    );
+    state = AsyncData(await _loadSettings());
+  }
+
+  Future<void> clearActivityLogs() async {
+    final db = ref.read(localDatabaseProvider);
+    await db.clearActivityLogs();
+  }
+}
