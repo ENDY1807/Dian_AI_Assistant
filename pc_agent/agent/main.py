@@ -1,5 +1,7 @@
 import asyncio
+import base64
 from contextlib import asynccontextmanager, suppress
+from io import BytesIO
 import platform
 import secrets
 import subprocess
@@ -7,8 +9,10 @@ import time
 from typing import Any
 
 import httpx
+import mss
+from PIL import Image
 import psutil
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
@@ -41,20 +45,43 @@ def _execute_windows_power(action: str) -> None:
         subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
 
 
+def _capture_screen_jpeg() -> bytes:
+    with mss.mss() as sct:
+        monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        shot = sct.grab(monitor)
+        img = Image.frombytes("RGB", shot.size, shot.rgb)
+        if img.width > 960:
+            ratio = 960 / img.width
+            img = img.resize(
+                (960, max(1, int(img.height * ratio))),
+                Image.Resampling.BILINEAR,
+            )
+        buf = BytesIO()
+        img.save(buf, format="JPEG", quality=55, optimize=True)
+        return buf.getvalue()
+
+
 async def _supabase_heartbeat_loop() -> None:
     url = settings.supabase_api_url.strip().rstrip("/")
     token = settings.supabase_api_token.strip()
     if not url or not token:
         return
 
+    watch_screen = False
     async with httpx.AsyncClient(timeout=8.0) as client:
         while True:
             try:
-                payload = {
+                payload: dict[str, Any] = {
                     "pc_name": settings.pc_name,
                     "metrics": metrics(),
                     "notifications": notifications(),
                 }
+                if watch_screen:
+                    jpeg_bytes = await asyncio.to_thread(_capture_screen_jpeg)
+                    payload["screen_base64"] = base64.b64encode(jpeg_bytes).decode(
+                        "ascii"
+                    )
+
                 resp = await client.post(
                     f"{url}/pc/heartbeat",
                     headers={"Authorization": f"Bearer {token}"},
@@ -62,13 +89,14 @@ async def _supabase_heartbeat_loop() -> None:
                 )
                 if resp.status_code == 200:
                     data = resp.json()
+                    watch_screen = bool(data.get("watch_screen", False))
                     for cmd in data.get("commands", []):
                         act = str(cmd.get("action", "")).lower()
                         if act in {"shutdown", "restart", "sleep"}:
                             _execute_windows_power(act)
             except Exception:
                 pass
-            await asyncio.sleep(5.0)
+            await asyncio.sleep(2.0 if watch_screen else 5.0)
 
 
 @asynccontextmanager
@@ -192,6 +220,12 @@ def notifications() -> list[dict[str, Any]]:
             }
         )
     return alerts
+
+
+@app.get("/screen", dependencies=[Depends(verify_token)])
+def screen_capture() -> Response:
+    jpeg_bytes = _capture_screen_jpeg()
+    return Response(content=jpeg_bytes, media_type="image/jpeg")
 
 
 @app.post("/power", dependencies=[Depends(verify_token)])

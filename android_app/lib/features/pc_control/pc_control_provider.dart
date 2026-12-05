@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -278,5 +279,47 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
       detail: settings.pcName,
     );
     await refresh();
+  }
+
+  /// Fetches a JPEG screenshot frame from LAN PC Agent or Supabase Relay.
+  Future<Uint8List?> fetchScreenFrame() async {
+    final settings = await ref.read(settingsProvider.future);
+    final secure = ref.read(secureStorageProvider);
+    final pcIp = settings.pcIp.trim();
+    final backendUrl =
+        settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+
+    if (pcIp.isNotEmpty) {
+      final pcToken =
+          (await secure.read(AppConstants.securePcAgentToken)) ?? '';
+      try {
+        final resp = await http.get(
+          Uri.parse('http://$pcIp:8765/screen'),
+          headers: {if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken'},
+        ).timeout(const Duration(seconds: 2));
+        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+          return resp.bodyBytes;
+        }
+      } catch (_) {}
+    }
+
+    if (backendUrl.isNotEmpty && AppConstants.isSupabaseUrl(backendUrl)) {
+      final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
+      if (token.isEmpty) return null;
+      final resp = await http.get(
+        Uri.parse(
+          '${AppConstants.backendEndpoint(backendUrl, '/pc/screen')}?pc_name=${Uri.encodeComponent(settings.pcName)}',
+        ),
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 6));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final b64 = (data['screen_base64'] ?? '') as String;
+        if (b64.isNotEmpty) {
+          return base64Decode(b64);
+        }
+      }
+    }
+    return null;
   }
 }

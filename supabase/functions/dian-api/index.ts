@@ -616,22 +616,38 @@ Deno.serve(async (req: Request) => {
     const pcName = String(body.pc_name ?? "Dell OptiPlex 3080").trim();
     const metrics = body.metrics ?? {};
     const notifications = body.notifications ?? [];
+    const screenBase64 =
+      typeof body.screen_base64 === "string" ? body.screen_base64 : null;
 
-    const { error: hbErr } = await supabase.from("pc_heartbeats").upsert({
+    const upsertData: Record<string, unknown> = {
       pc_name: pcName,
       metrics,
       notifications,
       updated_at: new Date().toISOString(),
-    });
+    };
+    if (screenBase64 !== null) {
+      upsertData.screen_base64 = screenBase64;
+    }
+
+    const { error: hbErr } = await supabase
+      .from("pc_heartbeats")
+      .upsert(upsertData);
     if (hbErr) return jsonResponse({ detail: hbErr.message }, 500);
 
-    const { data: pending } = await supabase
-      .from("pc_commands")
-      .select("id, action")
-      .eq("pc_name", pcName)
-      .eq("status", "pending")
-      .order("created_at", { ascending: true })
-      .limit(1);
+    const [{ data: pending }, { data: watchRow }] = await Promise.all([
+      supabase
+        .from("pc_commands")
+        .select("id, action")
+        .eq("pc_name", pcName)
+        .eq("status", "pending")
+        .order("created_at", { ascending: true })
+        .limit(1),
+      supabase
+        .from("pc_heartbeats")
+        .select("screen_watch_until")
+        .eq("pc_name", pcName)
+        .maybeSingle(),
+    ]);
 
     const commands = pending ?? [];
     if (commands.length > 0) {
@@ -643,7 +659,36 @@ Deno.serve(async (req: Request) => {
           commands.map((c) => c.id),
         );
     }
-    return jsonResponse({ status: "ok", commands });
+    const watchScreen = Boolean(
+      watchRow?.screen_watch_until &&
+        new Date(watchRow.screen_watch_until).getTime() > Date.now(),
+    );
+    return jsonResponse({ status: "ok", commands, watch_screen: watchScreen });
+  }
+
+  // PC Relay: Request/read latest PC screen frame (activates 30s watch window)
+  if (req.method === "GET" && path === "/pc/screen") {
+    const pcName = (url.searchParams.get("pc_name") ?? "Dell OptiPlex 3080").trim();
+    const watchUntil = new Date(Date.now() + 30_000).toISOString();
+    await supabase
+      .from("pc_heartbeats")
+      .update({ screen_watch_until: watchUntil })
+      .eq("pc_name", pcName);
+
+    const { data: hb } = await supabase
+      .from("pc_heartbeats")
+      .select("screen_base64, updated_at")
+      .eq("pc_name", pcName)
+      .maybeSingle();
+
+    const online = Boolean(
+      hb && Date.now() - new Date(hb.updated_at).getTime() <= 30_000,
+    );
+    return jsonResponse({
+      online,
+      screen_base64: online ? (hb?.screen_base64 ?? "") : "",
+      updated_at: hb?.updated_at ?? null,
+    });
   }
 
   // PC Relay: Read latest PC status from Supabase

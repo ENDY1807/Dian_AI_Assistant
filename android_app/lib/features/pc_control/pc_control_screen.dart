@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,6 +20,46 @@ class PcControlScreen extends ConsumerStatefulWidget {
 
 class _PcControlScreenState extends ConsumerState<PcControlScreen> {
   int _section = 0; // 0 = PC Control, 1 = Server Management
+  bool _liveScreen = false;
+  Uint8List? _screenFrame;
+  Timer? _screenTimer;
+  bool _fetchingFrame = false;
+
+  @override
+  void dispose() {
+    _screenTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _fetchSingleFrame() async {
+    if (_fetchingFrame || !mounted) return;
+    _fetchingFrame = true;
+    try {
+      final bytes =
+          await ref.read(pcControlProvider.notifier).fetchScreenFrame();
+      if (mounted && bytes != null) {
+        setState(() => _screenFrame = bytes);
+      }
+    } finally {
+      _fetchingFrame = false;
+    }
+  }
+
+  void _toggleLiveScreen() {
+    if (_liveScreen) {
+      _screenTimer?.cancel();
+      setState(() => _liveScreen = false);
+    } else {
+      setState(() => _liveScreen = true);
+      _fetchSingleFrame();
+      _screenTimer?.cancel();
+      _screenTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
+        if (_liveScreen && mounted) {
+          _fetchSingleFrame();
+        }
+      });
+    }
+  }
 
   Future<void> _confirmPowerAction(String action) async {
     final confirmed = await showDialog<bool>(
@@ -222,6 +265,88 @@ class _PcControlScreenState extends ConsumerState<PcControlScreen> {
                           label: 'Uptime',
                           value: _formatUptime(pc.uptimeSeconds),
                         ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  JarvisCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'LAYAR PC (LIVE MONITOR)',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.1,
+                                color: JarvisColors.cyan,
+                              ),
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Ambil 1 Frame',
+                                  onPressed:
+                                      pc.online ? _fetchSingleFrame : null,
+                                  icon: const Icon(Icons.camera_alt_outlined,
+                                      size: 20),
+                                ),
+                                FilledButton.tonalIcon(
+                                  onPressed:
+                                      pc.online ? _toggleLiveScreen : null,
+                                  icon: Icon(
+                                    _liveScreen
+                                        ? Icons.stop
+                                        : Icons.play_arrow,
+                                    size: 18,
+                                  ),
+                                  label: Text(_liveScreen ? 'Stop' : 'Live'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (_screenFrame == null)
+                          Container(
+                            height: 160,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: JarvisColors.surface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: JarvisColors.border),
+                            ),
+                            child: Text(
+                              pc.online
+                                  ? 'Tekan "Live" atau ikon kamera untuk melihat layar PC.'
+                                  : 'PC sedang offline.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: JarvisColors.textSecondary,
+                              ),
+                            ),
+                          )
+                        else
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: AspectRatio(
+                              aspectRatio: 16 / 9,
+                              child: InteractiveViewer(
+                                minScale: 1.0,
+                                maxScale: 4.0,
+                                child: Image.memory(
+                                  _screenFrame!,
+                                  gaplessPlayback: true,
+                                  fit: BoxFit.contain,
+                                ),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
