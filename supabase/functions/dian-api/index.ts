@@ -324,5 +324,114 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(data);
   }
 
+  // PC Relay: Heartbeat from Windows PC Agent
+  if (req.method === "POST" && path === "/pc/heartbeat") {
+    const body = await req.json();
+    const pcName = String(body.pc_name ?? "Dell OptiPlex 3080").trim();
+    const metrics = body.metrics ?? {};
+    const notifications = body.notifications ?? [];
+
+    const { error: hbErr } = await supabase.from("pc_heartbeats").upsert({
+      pc_name: pcName,
+      metrics,
+      notifications,
+      updated_at: new Date().toISOString(),
+    });
+    if (hbErr) return jsonResponse({ detail: hbErr.message }, 500);
+
+    const { data: pending } = await supabase
+      .from("pc_commands")
+      .select("id, action")
+      .eq("pc_name", pcName)
+      .eq("status", "pending")
+      .order("created_at", { ascending: true })
+      .limit(1);
+
+    const commands = pending ?? [];
+    if (commands.length > 0) {
+      await supabase
+        .from("pc_commands")
+        .update({ status: "dispatched" })
+        .in(
+          "id",
+          commands.map((c) => c.id),
+        );
+    }
+    return jsonResponse({ status: "ok", commands });
+  }
+
+  // PC Relay: Read latest PC status from Supabase
+  if (req.method === "GET" && path === "/pc/status") {
+    const pcName = (url.searchParams.get("pc_name") ?? "Dell OptiPlex 3080").trim();
+    const { data: hb } = await supabase
+      .from("pc_heartbeats")
+      .select("*")
+      .eq("pc_name", pcName)
+      .maybeSingle();
+
+    if (!hb) {
+      return jsonResponse({
+        pc_name: pcName,
+        online: false,
+        configured: true,
+        detail: "Menunggu heartbeat pertama dari PC Agent.",
+      });
+    }
+
+    const ageMs = Date.now() - new Date(hb.updated_at).getTime();
+    const online = ageMs <= 30_000;
+    const m = (hb.metrics ?? {}) as Record<string, unknown>;
+    return jsonResponse({
+      ...m,
+      pc_name: pcName,
+      online,
+      configured: true,
+      detail: online ? "Connected via Supabase Relay" : "PC Offline (last seen > 30s ago)",
+    });
+  }
+
+  // PC Relay: Read latest PC notifications
+  if (req.method === "GET" && path === "/pc/notifications") {
+    const pcName = (url.searchParams.get("pc_name") ?? "Dell OptiPlex 3080").trim();
+    const { data: hb } = await supabase
+      .from("pc_heartbeats")
+      .select("notifications, updated_at")
+      .eq("pc_name", pcName)
+      .maybeSingle();
+
+    if (!hb || Date.now() - new Date(hb.updated_at).getTime() > 30_000) {
+      return jsonResponse([
+        {
+          id: "pc-offline",
+          level: "warning",
+          title: `${pcName} Offline`,
+          message: "PC Agent tidak aktif atau PC sedang mati.",
+        },
+      ]);
+    }
+    return jsonResponse(hb.notifications ?? []);
+  }
+
+  // PC Relay: Queue confirmed power action for PC Agent
+  if (req.method === "POST" && path === "/pc/power") {
+    const body = await req.json();
+    const action = String(body.action ?? "").trim().toLowerCase();
+    const confirmed = Boolean(body.confirmed);
+    const pcName = String(body.pc_name ?? "Dell OptiPlex 3080").trim();
+    if (!confirmed) {
+      return jsonResponse({ detail: "Explicit confirmation required." }, 400);
+    }
+    if (!["shutdown", "restart", "sleep"].includes(action)) {
+      return jsonResponse({ detail: "Action not allowed." }, 400);
+    }
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action,
+      status: "pending",
+    });
+    if (error) return jsonResponse({ detail: error.message }, 500);
+    return jsonResponse({ status: "queued", action });
+  }
+
   return jsonResponse({ detail: "Not found" }, 404);
 });

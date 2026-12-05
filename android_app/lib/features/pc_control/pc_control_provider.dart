@@ -78,32 +78,7 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
     Map<String, dynamic>? serversData;
     String? msg;
 
-    if (backendUrl.isNotEmpty && !AppConstants.isSupabaseUrl(backendUrl)) {
-      final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
-      final headers = {
-        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
-      };
-      try {
-        final r = await http
-            .get(Uri.parse('$backendUrl/api/v1/pc/status'), headers: headers)
-            .timeout(const Duration(seconds: 5));
-        if (r.statusCode == 200) {
-          pcData = jsonDecode(r.body) as Map<String, dynamic>;
-        }
-      } catch (e) {
-        msg = 'Backend PC status unreachable: $e';
-      }
-
-      try {
-        final sr = await http
-            .get(Uri.parse('$backendUrl/api/v1/servers'), headers: headers)
-            .timeout(const Duration(seconds: 6));
-        if (sr.statusCode == 200) {
-          serversData = jsonDecode(sr.body) as Map<String, dynamic>;
-        }
-      } catch (_) {}
-    } else if (pcIp.isNotEmpty) {
-      // Direct LAN probe to PC Agent (port 8765)
+    if (pcIp.isNotEmpty) {
       final pcToken =
           (await secure.read(AppConstants.securePcAgentToken)) ?? '';
       try {
@@ -112,15 +87,48 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
           headers: {
             if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken',
           },
-        ).timeout(const Duration(seconds: 4));
+        ).timeout(const Duration(seconds: 2));
         if (r.statusCode == 200) {
           pcData = jsonDecode(r.body) as Map<String, dynamic>;
           pcData['online'] = true;
-        } else {
-          msg = 'PC Agent HTTP ${r.statusCode}';
         }
       } catch (e) {
-        msg = 'PC Offline / Agent unreachable ($e)';
+        msg = 'LAN unreachable ($e)';
+      }
+    }
+
+    // Fall back to DIAN Backend / Supabase Relay when direct LAN is blocked or away.
+    if (pcData == null && backendUrl.isNotEmpty) {
+      final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
+      final headers = {
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+      };
+      try {
+        final r = await http
+            .get(
+              Uri.parse(AppConstants.backendEndpoint(backendUrl, '/pc/status')),
+              headers: headers,
+            )
+            .timeout(const Duration(seconds: 5));
+        if (r.statusCode == 200) {
+          pcData = jsonDecode(r.body) as Map<String, dynamic>;
+          msg = pcData['detail'] as String?;
+        } else {
+          msg = 'Backend PC status HTTP ${r.statusCode}';
+        }
+      } catch (e) {
+        msg = 'PC Offline / Relay unreachable ($e)';
+      }
+
+      if (!AppConstants.isSupabaseUrl(backendUrl)) {
+        try {
+          final sr = await http
+              .get(Uri.parse('$backendUrl/api/v1/servers'), headers: headers)
+              .timeout(const Duration(seconds: 6));
+          if (sr.statusCode == 200) {
+            serversData = jsonDecode(sr.body) as Map<String, dynamic>;
+          }
+        } catch (_) {}
       }
     }
 
@@ -218,39 +226,49 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
     final backendUrl =
         settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
 
-    if (backendUrl.isNotEmpty && !AppConstants.isSupabaseUrl(backendUrl)) {
+    var sentViaLan = false;
+    if (settings.pcIp.trim().isNotEmpty) {
+      final pcToken =
+          (await secure.read(AppConstants.securePcAgentToken)) ?? '';
+      try {
+        final resp = await http
+            .post(
+              Uri.parse('http://${settings.pcIp.trim()}:8765/power'),
+              headers: {
+                'Content-Type': 'application/json',
+                if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken',
+              },
+              body: jsonEncode({'action': action, 'confirmed': true}),
+            )
+            .timeout(const Duration(seconds: 2));
+        if (resp.statusCode < 400) {
+          sentViaLan = true;
+        }
+      } catch (_) {}
+    }
+
+    if (!sentViaLan) {
+      if (backendUrl.isEmpty) {
+        throw StateError('PC LAN tidak terjangkau & Backend belum diset.');
+      }
       final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
       final resp = await http
           .post(
-            Uri.parse('$backendUrl/api/v1/pc/power'),
+            Uri.parse(AppConstants.backendEndpoint(backendUrl, '/pc/power')),
             headers: {
               'Content-Type': 'application/json',
               if (token.isNotEmpty) 'Authorization': 'Bearer $token',
             },
-            body: jsonEncode({'action': action, 'confirmed': true}),
+            body: jsonEncode({
+              'action': action,
+              'confirmed': true,
+              'pc_name': settings.pcName,
+            }),
           )
           .timeout(const Duration(seconds: 6));
       if (resp.statusCode >= 400) {
         throw Exception('HTTP ${resp.statusCode}: ${resp.body}');
       }
-    } else if (settings.pcIp.trim().isNotEmpty) {
-      final pcToken =
-          (await secure.read(AppConstants.securePcAgentToken)) ?? '';
-      final resp = await http
-          .post(
-            Uri.parse('http://${settings.pcIp.trim()}:8765/power'),
-            headers: {
-              'Content-Type': 'application/json',
-              if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken',
-            },
-            body: jsonEncode({'action': action, 'confirmed': true}),
-          )
-          .timeout(const Duration(seconds: 6));
-      if (resp.statusCode >= 400) {
-        throw Exception('HTTP ${resp.statusCode}: ${resp.body}');
-      }
-    } else {
-      throw StateError('Backend atau IP PC belum dikonfigurasi.');
     }
 
     await db.addActivityLog(

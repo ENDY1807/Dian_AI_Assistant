@@ -1,9 +1,12 @@
+import asyncio
+from contextlib import asynccontextmanager, suppress
 import platform
 import secrets
 import subprocess
 import time
 from typing import Any
 
+import httpx
 import psutil
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,12 +21,68 @@ class AgentSettings(BaseSettings):
     pc_agent_host: str = "0.0.0.0"
     pc_agent_port: int = 8765
     pc_agent_token: str = ""
+    pc_name: str = "Dell OptiPlex 3080"
+    supabase_api_url: str = ""
+    supabase_api_token: str = ""
 
 
 settings = AgentSettings()
 bearer = HTTPBearer(auto_error=False)
 
-app = FastAPI(title="DIAN PC Agent", version="1.0.0")
+
+def _execute_windows_power(action: str) -> None:
+    if platform.system() != "Windows":
+        return
+    if action == "shutdown":
+        subprocess.Popen(["shutdown", "/s", "/t", "5"])
+    elif action == "restart":
+        subprocess.Popen(["shutdown", "/r", "/t", "5"])
+    elif action == "sleep":
+        subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+
+
+async def _supabase_heartbeat_loop() -> None:
+    url = settings.supabase_api_url.strip().rstrip("/")
+    token = settings.supabase_api_token.strip()
+    if not url or not token:
+        return
+
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        while True:
+            try:
+                payload = {
+                    "pc_name": settings.pc_name,
+                    "metrics": metrics(),
+                    "notifications": notifications(),
+                }
+                resp = await client.post(
+                    f"{url}/pc/heartbeat",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json=payload,
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    for cmd in data.get("commands", []):
+                        act = str(cmd.get("action", "")).lower()
+                        if act in {"shutdown", "restart", "sleep"}:
+                            _execute_windows_power(act)
+            except Exception:
+                pass
+            await asyncio.sleep(5.0)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(_supabase_heartbeat_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(title="DIAN PC Agent", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -145,11 +204,5 @@ def power_action(payload: PowerRequest) -> dict[str, Any]:
     if platform.system() != "Windows":
         raise HTTPException(status_code=501, detail="Power actions only supported on Windows.")
 
-    if action == "shutdown":
-        subprocess.Popen(["shutdown", "/s", "/t", "5"])
-    elif action == "restart":
-        subprocess.Popen(["shutdown", "/r", "/t", "5"])
-    elif action == "sleep":
-        subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
-
+    _execute_windows_power(action)
     return {"status": "scheduled", "action": action}

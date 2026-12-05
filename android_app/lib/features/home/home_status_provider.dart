@@ -236,29 +236,30 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
     required String pcToken,
   }) async {
     try {
-      if (backendUrl.isNotEmpty &&
-          backendToken.isNotEmpty &&
-          !AppConstants.isSupabaseUrl(backendUrl)) {
-        final resp = await http.get(
-          Uri.parse('$backendUrl/api/v1/pc/notifications'),
-          headers: {'Authorization': 'Bearer $backendToken'},
-        ).timeout(const Duration(seconds: 4));
-        if (resp.statusCode == 200) {
-          final list = jsonDecode(resp.body) as List<dynamic>;
-          return list.cast<Map<String, dynamic>>().map((m) {
-            return PcNotificationItem(
-              id: (m['id'] ?? '').toString(),
-              level: (m['level'] ?? 'info').toString(),
-              title: (m['title'] ?? '').toString(),
-              message: (m['message'] ?? '').toString(),
-            );
-          }).toList();
-        }
-      }
       if (pcIp.isNotEmpty) {
+        try {
+          final resp = await http.get(
+            Uri.parse('http://$pcIp:8765/notifications'),
+            headers: {if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken'},
+          ).timeout(const Duration(seconds: 2));
+          if (resp.statusCode == 200) {
+            final list = jsonDecode(resp.body) as List<dynamic>;
+            return list.cast<Map<String, dynamic>>().map((m) {
+              return PcNotificationItem(
+                id: (m['id'] ?? '').toString(),
+                level: (m['level'] ?? 'info').toString(),
+                title: (m['title'] ?? '').toString(),
+                message: (m['message'] ?? '').toString(),
+              );
+            }).toList();
+          }
+        } catch (_) {}
+      }
+      if (backendUrl.isNotEmpty && backendToken.isNotEmpty) {
         final resp = await http.get(
-          Uri.parse('http://$pcIp:8765/notifications'),
-          headers: {if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken'},
+          Uri.parse(
+              AppConstants.backendEndpoint(backendUrl, '/pc/notifications')),
+          headers: {'Authorization': 'Bearer $backendToken'},
         ).timeout(const Duration(seconds: 4));
         if (resp.statusCode == 200) {
           final list = jsonDecode(resp.body) as List<dynamic>;
