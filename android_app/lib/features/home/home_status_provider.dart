@@ -59,6 +59,20 @@ class PcNotificationItem {
   final String message;
 }
 
+class PcPermissionRequest {
+  const PcPermissionRequest({
+    required this.id,
+    required this.pcName,
+    required this.action,
+    required this.reason,
+  });
+
+  final String id;
+  final String pcName;
+  final String action;
+  final String reason;
+}
+
 class SystemDashboardState {
   const SystemDashboardState({
     required this.networkLabel,
@@ -70,6 +84,7 @@ class SystemDashboardState {
     this.weather,
     this.aiUsage,
     this.pcNotifications = const [],
+    this.pendingPermissions = const [],
     this.lastCheckedAt,
   });
 
@@ -82,6 +97,7 @@ class SystemDashboardState {
   final WeatherInfo? weather;
   final AiUsageInfo? aiUsage;
   final List<PcNotificationItem> pcNotifications;
+  final List<PcPermissionRequest> pendingPermissions;
   final DateTime? lastCheckedAt;
 }
 
@@ -121,9 +137,40 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
         weather: result.weather,
         aiUsage: result.aiUsage,
         pcNotifications: result.pcNotifications,
+        pendingPermissions: result.pendingPermissions,
         lastCheckedAt: result.lastCheckedAt,
       );
     });
+  }
+
+  Future<void> respondPermission(String id, bool approved) async {
+    final settings = await ref.read(settingsProvider.future);
+    final token = (await ref
+            .read(secureStorageProvider)
+            .read(AppConstants.secureBackendToken)) ??
+        '';
+    final backendUrl =
+        settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (backendUrl.isNotEmpty && token.isNotEmpty) {
+      await http
+          .post(
+            Uri.parse(AppConstants.backendEndpoint(
+                backendUrl, '/pc/permissions/respond')),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({'id': id, 'approved': approved}),
+          )
+          .timeout(const Duration(seconds: 5));
+    }
+    await ref.read(localDatabaseProvider).addActivityLog(
+          source: 'Permission',
+          action: approved ? 'Approved PC action' : 'Rejected PC action',
+          status: approved ? 'ALLOWED' : 'DENIED',
+          detail: id,
+        );
+    await refresh();
   }
 
   Future<SystemDashboardState> _evaluate(JarvisSettings settings) async {
@@ -144,6 +191,7 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
     WeatherInfo? weather;
     AiUsageInfo? aiUsage;
     List<PcNotificationItem> pcNotifications = const [];
+    List<PcPermissionRequest> pendingPermissions = const [];
 
     if (!hasNet) {
       aiHealth = settings.backendUrl.isEmpty
@@ -181,6 +229,11 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
           pcIp: settings.pcIp.trim(),
           pcToken: (await secure.read(AppConstants.securePcAgentToken)) ?? '',
         );
+        pendingPermissions = await _fetchPendingPermissions(
+          backendUrl: backendUrl,
+          backendToken: backendToken,
+          pcName: settings.pcName,
+        );
         pcHealth = pcNotifications.any((n) => n.id == 'pc-offline')
             ? ConnectionHealth.offline
             : (settings.pcIp.isEmpty && pcNotifications.isEmpty
@@ -207,8 +260,41 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
       weather: weather,
       aiUsage: aiUsage,
       pcNotifications: pcNotifications,
+      pendingPermissions: pendingPermissions,
       lastCheckedAt: DateTime.now(),
     );
+  }
+
+  Future<List<PcPermissionRequest>> _fetchPendingPermissions({
+    required String backendUrl,
+    required String backendToken,
+    required String pcName,
+  }) async {
+    if (backendToken.isEmpty || !AppConstants.isSupabaseUrl(backendUrl)) {
+      return const [];
+    }
+    try {
+      final resp = await http
+          .get(
+            Uri.parse(
+              '${AppConstants.backendEndpoint(backendUrl, '/pc/permissions')}?pc_name=${Uri.encodeComponent(pcName)}',
+            ),
+            headers: {'Authorization': 'Bearer $backendToken'},
+          )
+          .timeout(const Duration(seconds: 4));
+      if (resp.statusCode != 200) return const [];
+      final list = jsonDecode(resp.body) as List<dynamic>;
+      return list.cast<Map<String, dynamic>>().map((m) {
+        return PcPermissionRequest(
+          id: (m['id'] ?? '').toString(),
+          pcName: (m['pc_name'] ?? pcName).toString(),
+          action: (m['action'] ?? '').toString(),
+          reason: (m['reason'] ?? '').toString(),
+        );
+      }).toList();
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<AiUsageInfo?> _fetchAiUsage(String backendUrl) async {

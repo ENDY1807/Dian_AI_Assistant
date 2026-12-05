@@ -190,11 +190,17 @@ async function executeDianTool(
       };
     }
     if (!confirmed) {
+      await supabase.from("pc_commands").insert({
+        pc_name: pcName,
+        action,
+        status: "awaiting_approval",
+        reason: `Permintaan DIAN AI untuk ${action} pada ${pcName}`,
+      });
       return {
         ok: false,
         needs_confirmation: true,
         online: true,
-        detail: `PC ${pcName} sedang online. Minta konfirmasi eksplisit pengguna sebelum menjalankan ${action}.`,
+        detail: `Permintaan izin untuk ${action} sudah dikirim ke layar dashboard HP. Tunggu pengguna menekan Izinkan di form konfirmasi.`,
       };
     }
     const { error } = await supabase.from("pc_commands").insert({
@@ -637,11 +643,11 @@ Deno.serve(async (req: Request) => {
     const [{ data: pending }, { data: watchRow }] = await Promise.all([
       supabase
         .from("pc_commands")
-        .select("id, action")
+        .select("id, action, payload")
         .eq("pc_name", pcName)
         .eq("status", "pending")
         .order("created_at", { ascending: true })
-        .limit(1),
+        .limit(5),
       supabase
         .from("pc_heartbeats")
         .select("screen_watch_until")
@@ -741,6 +747,61 @@ Deno.serve(async (req: Request) => {
       ]);
     }
     return jsonResponse(hb.notifications ?? []);
+  }
+
+  // PC Relay: List commands awaiting user approval (for centered dashboard dialog)
+  if (req.method === "GET" && path === "/pc/permissions") {
+    const pcName = (url.searchParams.get("pc_name") ?? "Dell OptiPlex 3080").trim();
+    const { data, error } = await supabase
+      .from("pc_commands")
+      .select("id, pc_name, action, reason, created_at")
+      .eq("pc_name", pcName)
+      .eq("status", "awaiting_approval")
+      .order("created_at", { ascending: false })
+      .limit(5);
+    if (error) return jsonResponse({ detail: error.message }, 500);
+    return jsonResponse(data ?? []);
+  }
+
+  // PC Relay: Approve or reject a pending permission request
+  if (req.method === "POST" && path === "/pc/permissions/respond") {
+    const body = await req.json();
+    const id = String(body.id ?? "").trim();
+    const approved = Boolean(body.approved);
+    if (!id) return jsonResponse({ detail: "Permission id required." }, 400);
+    const nextStatus = approved ? "pending" : "rejected";
+    const { error } = await supabase
+      .from("pc_commands")
+      .update({ status: nextStatus })
+      .eq("id", id);
+    if (error) return jsonResponse({ detail: error.message }, 500);
+    return jsonResponse({ status: nextStatus, id });
+  }
+
+  // PC Relay: Queue mirroring mouse/keyboard input for PC Agent
+  if (req.method === "POST" && path === "/pc/input") {
+    const body = await req.json();
+    const action = String(body.action ?? "").trim().toLowerCase();
+    const pcName = String(body.pc_name ?? "Dell OptiPlex 3080").trim();
+    const allowed = [
+      "click",
+      "right_click",
+      "double_click",
+      "type_text",
+      "key_enter",
+      "key_backspace",
+    ];
+    if (!allowed.includes(action)) {
+      return jsonResponse({ detail: "Input action not allowed." }, 400);
+    }
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action,
+      payload: body.payload ?? {},
+      status: "pending",
+    });
+    if (error) return jsonResponse({ detail: error.message }, 500);
+    return jsonResponse({ status: "queued", action });
   }
 
   // PC Relay: Queue confirmed power action for PC Agent

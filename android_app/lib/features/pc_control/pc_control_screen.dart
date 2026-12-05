@@ -24,10 +24,12 @@ class _PcControlScreenState extends ConsumerState<PcControlScreen> {
   Uint8List? _screenFrame;
   Timer? _screenTimer;
   bool _fetchingFrame = false;
+  final _typeCtrl = TextEditingController();
 
   @override
   void dispose() {
     _screenTimer?.cancel();
+    _typeCtrl.dispose();
     super.dispose();
   }
 
@@ -277,7 +279,7 @@ class _PcControlScreenState extends ConsumerState<PcControlScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             const Text(
-                              'LAYAR PC (LIVE MONITOR)',
+                              'PC SCREEN MIRRORING',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
@@ -331,22 +333,105 @@ class _PcControlScreenState extends ConsumerState<PcControlScreen> {
                               ),
                             ),
                           )
-                        else
+                        else ...[
                           ClipRRect(
                             borderRadius: BorderRadius.circular(10),
                             child: AspectRatio(
                               aspectRatio: 16 / 9,
-                              child: InteractiveViewer(
-                                minScale: 1.0,
-                                maxScale: 4.0,
-                                child: Image.memory(
-                                  _screenFrame!,
-                                  gaplessPlayback: true,
-                                  fit: BoxFit.contain,
+                              child: LayoutBuilder(
+                                builder: (ctx, box) => GestureDetector(
+                                  onTapUp: (details) {
+                                    final xr = (details.localPosition.dx /
+                                            box.maxWidth)
+                                        .clamp(0.0, 1.0);
+                                    final yr = (details.localPosition.dy /
+                                            box.maxHeight)
+                                        .clamp(0.0, 1.0);
+                                    ref
+                                        .read(pcControlProvider.notifier)
+                                        .sendMirrorInput(
+                                      'click',
+                                      payload: {'x_ratio': xr, 'y_ratio': yr},
+                                    );
+                                  },
+                                  onLongPressStart: (details) {
+                                    final xr = (details.localPosition.dx /
+                                            box.maxWidth)
+                                        .clamp(0.0, 1.0);
+                                    final yr = (details.localPosition.dy /
+                                            box.maxHeight)
+                                        .clamp(0.0, 1.0);
+                                    ref
+                                        .read(pcControlProvider.notifier)
+                                        .sendMirrorInput(
+                                      'right_click',
+                                      payload: {'x_ratio': xr, 'y_ratio': yr},
+                                    );
+                                  },
+                                  child: Image.memory(
+                                    _screenFrame!,
+                                    gaplessPlayback: true,
+                                    fit: BoxFit.fill,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Ketuk layar untuk klik kiri • Tahan untuk klik kanan',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: JarvisColors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _typeCtrl,
+                                  decoration: const InputDecoration(
+                                    hintText: 'Ketik teks ke PC...',
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              IconButton.filled(
+                                tooltip: 'Kirim Teks',
+                                onPressed: () {
+                                  final txt = _typeCtrl.text;
+                                  if (txt.isEmpty) return;
+                                  _typeCtrl.clear();
+                                  ref
+                                      .read(pcControlProvider.notifier)
+                                      .sendMirrorInput(
+                                    'type_text',
+                                    payload: {'text': txt},
+                                  );
+                                },
+                                icon: const Icon(Icons.send, size: 18),
+                              ),
+                              IconButton.outlined(
+                                tooltip: 'Enter',
+                                onPressed: () => ref
+                                    .read(pcControlProvider.notifier)
+                                    .sendMirrorInput('key_enter'),
+                                icon: const Icon(Icons.keyboard_return,
+                                    size: 18),
+                              ),
+                              IconButton.outlined(
+                                tooltip: 'Backspace',
+                                onPressed: () => ref
+                                    .read(pcControlProvider.notifier)
+                                    .sendMirrorInput('key_backspace'),
+                                icon: const Icon(Icons.backspace_outlined,
+                                    size: 18),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),

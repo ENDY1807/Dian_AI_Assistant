@@ -7,12 +7,13 @@ import 'package:intl/intl.dart';
 
 import '../../core/network/connectivity_service.dart';
 import '../../core/theme/jarvis_theme.dart';
+import '../../core/voice/voice_service.dart';
 import '../../core/widgets/jarvis_widgets.dart';
 import '../pc_control/pc_control_provider.dart';
 import '../settings/settings_provider.dart';
 import 'home_status_provider.dart';
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({
     super.key,
     required this.onNavigateTab,
@@ -21,12 +22,117 @@ class HomeScreen extends ConsumerWidget {
   final ValueChanged<int> onNavigateTab;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  Timer? _autoSyncTimer;
+  final Set<String> _handledPermissionIds = {};
+  bool _dialogShowing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Auto-poll every 12s so PC status updates to ONLINE and permission alerts pop up automatically.
+    _autoSyncTimer = Timer.periodic(const Duration(seconds: 12), (_) {
+      if (!mounted) return;
+      ref.read(homeStatusProvider.notifier).refresh();
+      ref.read(pcControlProvider.notifier).refresh();
+    });
+  }
+
+  @override
+  void dispose() {
+    _autoSyncTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _showPermissionDialog(PcPermissionRequest perm) async {
+    if (_dialogShowing || !mounted) return;
+    _dialogShowing = true;
+    _handledPermissionIds.add(perm.id);
+
+    // Notify user aloud via DIAN AI
+    try {
+      final settings = await ref.read(settingsProvider.future);
+      await ref.read(voiceServiceProvider).speak(
+            'Bos, ada permintaan izin untuk ${perm.action} di ${perm.pcName}. Mau gw izinin atau tolak?',
+            settings,
+          );
+    } catch (_) {}
+
+    if (!mounted) {
+      _dialogShowing = false;
+      return;
+    }
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: JarvisColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: JarvisColors.cyan, width: 1.5),
+        ),
+        title: Row(
+          children: [
+            const Icon(Icons.security, color: JarvisColors.cyan),
+            const SizedBox(width: 10),
+            Expanded(child: Text('Izin ${perm.action.toUpperCase()}')),
+          ],
+        ),
+        content: Text(
+          perm.reason.isNotEmpty
+              ? perm.reason
+              : 'DIAN meminta izin untuk menjalankan ${perm.action} pada ${perm.pcName}.',
+          style: const TextStyle(color: JarvisColors.textPrimary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await ref
+                  .read(homeStatusProvider.notifier)
+                  .respondPermission(perm.id, false);
+            },
+            child: const Text('Tolak',
+                style: TextStyle(color: JarvisColors.offline)),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await ref
+                  .read(homeStatusProvider.notifier)
+                  .respondPermission(perm.id, true);
+            },
+            child: const Text('Izinkan'),
+          ),
+        ],
+      ),
+    );
+    _dialogShowing = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final settingsAsync = ref.watch(settingsProvider);
     final statusAsync = ref.watch(homeStatusProvider);
     final pcAsync = ref.watch(pcControlProvider);
+    final voiceState = ref.watch(continuousVoiceProvider);
     final lowRamMode = settingsAsync.value?.lowRamMode ?? true;
     final pcName = settingsAsync.value?.pcName ?? 'Dell OptiPlex 3080';
+
+    // Check for any newly arrived permission requests requiring centered dialog + voice alert.
+    final pendingPerms = statusAsync.value?.pendingPermissions ?? const [];
+    for (final perm in pendingPerms) {
+      if (!_handledPermissionIds.contains(perm.id) && !_dialogShowing) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _showPermissionDialog(perm);
+        });
+        break;
+      }
+    }
 
     return RefreshIndicator(
       color: JarvisColors.cyan,
@@ -40,6 +146,11 @@ class HomeScreen extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
         children: [
           _ClockHeader(
+            isMicActive: voiceState.isListening,
+            onToggleMute: () async {
+              await ref.read(voiceServiceProvider).stopSpeaking();
+              await ref.read(continuousVoiceProvider.notifier).toggleMic();
+            },
             onRefresh: () {
               ref.read(homeStatusProvider.notifier).refresh();
               ref.read(pcControlProvider.notifier).refresh();
@@ -73,26 +184,32 @@ class HomeScreen extends ConsumerWidget {
                   isOnline: dashboard.isNetworkOnline,
                   lowRamMode: lowRamMode,
                 ),
+                const SizedBox(height: 14),
+                pcAsync.when(
+                  loading: () => const JarvisCard(
+                    padding: EdgeInsets.all(24),
+                    child: Center(
+                      child: CircularProgressIndicator(color: JarvisColors.cyan),
+                    ),
+                  ),
+                  error: (err, _) => JarvisCard(
+                    borderColor: JarvisColors.offline,
+                    child: Text('Gagal memuat PC: $err'),
+                  ),
+                  data: (pc) => _PcCircularTelemetryCard(
+                    pc: pc,
+                    pcName: pcName,
+                    lowRamMode: lowRamMode,
+                    onTap: () => widget.onNavigateTab(3),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                _PcNotificationsCard(
+                  notifications: dashboard.pcNotifications,
+                  pcName: pcName,
+                  onOpenPc: () => widget.onNavigateTab(3),
+                ),
               ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          pcAsync.when(
-            loading: () => const JarvisCard(
-              padding: EdgeInsets.all(24),
-              child: Center(
-                child: CircularProgressIndicator(color: JarvisColors.cyan),
-              ),
-            ),
-            error: (err, _) => JarvisCard(
-              borderColor: JarvisColors.offline,
-              child: Text('Gagal memuat PC: $err'),
-            ),
-            data: (pc) => _PcCircularTelemetryCard(
-              pc: pc,
-              pcName: pcName,
-              lowRamMode: lowRamMode,
-              onTap: () => onNavigateTab(3),
             ),
           ),
         ],
@@ -102,8 +219,14 @@ class HomeScreen extends ConsumerWidget {
 }
 
 class _ClockHeader extends StatelessWidget {
-  const _ClockHeader({required this.onRefresh});
+  const _ClockHeader({
+    required this.isMicActive,
+    required this.onToggleMute,
+    required this.onRefresh,
+  });
 
+  final bool isMicActive;
+  final VoidCallback onToggleMute;
   final VoidCallback onRefresh;
 
   @override
@@ -115,10 +238,29 @@ class _ClockHeader extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           const _LiveClockWidget(),
-          IconButton(
-            tooltip: 'Refresh',
-            onPressed: onRefresh,
-            icon: const Icon(Icons.refresh, color: JarvisColors.cyan),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton.filledTonal(
+                tooltip: isMicActive ? 'Mute Mic' : 'Aktifkan Mic',
+                onPressed: onToggleMute,
+                style: IconButton.styleFrom(
+                  backgroundColor: isMicActive
+                      ? JarvisColors.online.withValues(alpha: 0.16)
+                      : JarvisColors.offline.withValues(alpha: 0.16),
+                ),
+                icon: Icon(
+                  isMicActive ? Icons.mic : Icons.mic_off,
+                  color: isMicActive ? JarvisColors.online : JarvisColors.offline,
+                ),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'Refresh',
+                onPressed: onRefresh,
+                icon: const Icon(Icons.refresh, color: JarvisColors.cyan),
+              ),
+            ],
           ),
         ],
       ),
@@ -693,6 +835,86 @@ class _CircleGauge extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PcNotificationsCard extends StatelessWidget {
+  const _PcNotificationsCard({
+    required this.notifications,
+    required this.pcName,
+    required this.onOpenPc,
+  });
+
+  final List<PcNotificationItem> notifications;
+  final String pcName;
+  final VoidCallback onOpenPc;
+
+  @override
+  Widget build(BuildContext context) {
+    return JarvisCard(
+      onTap: onOpenPc,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'NOTIFIKASI PC ($pcName)',
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.0,
+              color: JarvisColors.cyan,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (notifications.isEmpty)
+            const Text(
+              'Tidak ada notifikasi baru dari PC.',
+              style: TextStyle(fontSize: 12, color: JarvisColors.textSecondary),
+            )
+          else
+            ...notifications.map((n) {
+              final color = switch (n.level) {
+                'error' => JarvisColors.offline,
+                'warning' => JarvisColors.warning,
+                _ => JarvisColors.online,
+              };
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.notifications_active_outlined,
+                        color: color, size: 17),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            n.title,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: JarvisColors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            n.message,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: JarvisColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
     );
   }
 }

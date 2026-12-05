@@ -322,4 +322,53 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
     }
     return null;
   }
+
+  /// Sends mouse click or keyboard input to the mirrored PC via LAN or Supabase Relay.
+  Future<void> sendMirrorInput(
+    String action, {
+    Map<String, dynamic> payload = const {},
+  }) async {
+    final settings = await ref.read(settingsProvider.future);
+    final secure = ref.read(secureStorageProvider);
+    final pcIp = settings.pcIp.trim();
+    final backendUrl =
+        settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+
+    if (pcIp.isNotEmpty) {
+      final pcToken =
+          (await secure.read(AppConstants.securePcAgentToken)) ?? '';
+      try {
+        final resp = await http
+            .post(
+              Uri.parse('http://$pcIp:8765/input'),
+              headers: {
+                'Content-Type': 'application/json',
+                if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken',
+              },
+              body: jsonEncode({'action': action, 'payload': payload}),
+            )
+            .timeout(const Duration(seconds: 2));
+        if (resp.statusCode < 400) return;
+      } catch (_) {}
+    }
+
+    if (backendUrl.isNotEmpty && AppConstants.isSupabaseUrl(backendUrl)) {
+      final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
+      if (token.isEmpty) return;
+      await http
+          .post(
+            Uri.parse(AppConstants.backendEndpoint(backendUrl, '/pc/input')),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({
+              'pc_name': settings.pcName,
+              'action': action,
+              'payload': payload,
+            }),
+          )
+          .timeout(const Duration(seconds: 4));
+    }
+  }
 }

@@ -1,6 +1,7 @@
 import asyncio
 import base64
 from contextlib import asynccontextmanager, suppress
+import ctypes
 from io import BytesIO
 import platform
 import secrets
@@ -43,6 +44,50 @@ def _execute_windows_power(action: str) -> None:
         subprocess.Popen(["shutdown", "/r", "/t", "5"])
     elif action == "sleep":
         subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+
+
+def _execute_windows_input(action: str, payload: dict[str, Any]) -> None:
+    if platform.system() != "Windows":
+        return
+    user32 = ctypes.windll.user32
+    if action in {"click", "right_click", "double_click"}:
+        x_ratio = max(0.0, min(1.0, float(payload.get("x_ratio", 0.5))))
+        y_ratio = max(0.0, min(1.0, float(payload.get("y_ratio", 0.5))))
+        screen_w = user32.GetSystemMetrics(0)
+        screen_h = user32.GetSystemMetrics(1)
+        x = int(x_ratio * screen_w)
+        y = int(y_ratio * screen_h)
+        user32.SetCursorPos(x, y)
+        if action == "right_click":
+            user32.mouse_event(0x0008, 0, 0, 0, 0)  # RIGHTDOWN
+            user32.mouse_event(0x0010, 0, 0, 0, 0)  # RIGHTUP
+        elif action == "double_click":
+            for _ in range(2):
+                user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
+                user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
+        else:
+            user32.mouse_event(0x0002, 0, 0, 0, 0)
+            user32.mouse_event(0x0004, 0, 0, 0, 0)
+    elif action == "key_enter":
+        user32.keybd_event(0x0D, 0, 0, 0)
+        user32.keybd_event(0x0D, 0, 0x0002, 0)
+    elif action == "key_backspace":
+        user32.keybd_event(0x08, 0, 0, 0)
+        user32.keybd_event(0x08, 0, 0x0002, 0)
+    elif action == "type_text":
+        text = str(payload.get("text", ""))
+        for ch in text:
+            vk = user32.VkKeyScanW(ord(ch))
+            if vk == -1:
+                continue
+            shift = (vk & 0x0100) != 0
+            key_code = vk & 0xFF
+            if shift:
+                user32.keybd_event(0x10, 0, 0, 0)
+            user32.keybd_event(key_code, 0, 0, 0)
+            user32.keybd_event(key_code, 0, 0x0002, 0)
+            if shift:
+                user32.keybd_event(0x10, 0, 0x0002, 0)
 
 
 def _capture_screen_jpeg() -> bytes:
@@ -97,8 +142,18 @@ async def _supabase_heartbeat_loop() -> None:
                     watch_screen = bool(data.get("watch_screen", False))
                     for cmd in data.get("commands", []):
                         act = str(cmd.get("action", "")).lower()
+                        cmd_payload = cmd.get("payload") or {}
                         if act in {"shutdown", "restart", "sleep"}:
                             _execute_windows_power(act)
+                        elif act in {
+                            "click",
+                            "right_click",
+                            "double_click",
+                            "type_text",
+                            "key_enter",
+                            "key_backspace",
+                        }:
+                            _execute_windows_input(act, cmd_payload)
             except Exception:
                 pass
             await asyncio.sleep(2.0 if watch_screen else 5.0)
@@ -237,6 +292,27 @@ def screen_capture() -> Response:
             status_code=503,
             detail=f"Screen capture unavailable (session locked or non-interactive): {exc}",
         ) from exc
+
+
+class InputRequest(BaseModel):
+    action: str
+    payload: dict[str, Any] = {}
+
+
+@app.post("/input", dependencies=[Depends(verify_token)])
+def input_action(req: InputRequest) -> dict[str, str]:
+    act = req.action.strip().lower()
+    if act not in {
+        "click",
+        "right_click",
+        "double_click",
+        "type_text",
+        "key_enter",
+        "key_backspace",
+    }:
+        raise HTTPException(status_code=400, detail="Input action not allowed.")
+    _execute_windows_input(act, req.payload)
+    return {"status": "ok", "action": act}
 
 
 @app.post("/power", dependencies=[Depends(verify_token)])
