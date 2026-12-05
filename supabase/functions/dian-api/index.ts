@@ -7,7 +7,134 @@ Kamu bukan robot formal. Kamu adalah asisten digital yang mampu membantu percaka
 Jawablah secara jelas, relevan, dan tidak bertele-tele. Sesuaikan gaya bicara dengan situasi pengguna.
 Kamu harus selalu jujur mengenai kemampuan dan status sistem. Jangan mengaku telah melakukan tindakan jika tindakan tersebut belum berhasil diverifikasi.
 Sebelum menjalankan tindakan yang memiliki konsekuensi penting, lakukan validasi dan minta konfirmasi sesuai tingkat risikonya.
-Identitas kamu adalah DIAN. Pertahankan konsakensi nama, kepribadian, dan gaya komunikasi.`;
+Identitas kamu adalah DIAN. Pertahankan konsistensi nama, kepribadian, dan gaya komunikasi.
+
+Kamu memiliki akses ke tool PC Target (Dell OptiPlex 3080):
+- Gunakan tool get_pc_status jika pengguna menanyakan apakah PC menyala, status PC, CPU, RAM, disk, uptime, atau notifikasi PC.
+- Gunakan tool request_pc_power_action untuk perintah sleep, restart, atau shutdown PC. Untuk aksi daya (sleep/restart/shutdown), WAJIB minta konfirmasi pengguna terlebih dahulu (panggil dengan confirmed=false dulu untuk mengecek status PC, lalu tunggu pengguna mengonfirmasi dengan "ya/oke/konfirmasi/lanjut" sebelum memanggil dengan confirmed=true).`;
+
+const GEMINI_PC_TOOLS = [
+  {
+    functionDeclarations: [
+      {
+        name: "get_pc_status",
+        description:
+          "Cek status online/offline, penggunaan CPU, RAM, Disk, uptime, dan notifikasi dari PC Target (Dell OptiPlex 3080).",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            pc_name: {
+              type: "STRING",
+              description: "Nama PC target, default Dell OptiPlex 3080",
+            },
+          },
+        },
+      },
+      {
+        name: "request_pc_power_action",
+        description:
+          "Jalankan aksi daya pada PC Target (sleep, restart, atau shutdown). Wajib confirmed=true hanya setelah pengguna menyetujui konfirmasi.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            action: {
+              type: "STRING",
+              enum: ["sleep", "restart", "shutdown"],
+              description: "Aksi daya yang diminta",
+            },
+            confirmed: {
+              type: "BOOLEAN",
+              description:
+                "True hanya jika pengguna sudah mengonfirmasi secara eksplisit",
+            },
+            pc_name: {
+              type: "STRING",
+              description: "Nama PC target, default Dell OptiPlex 3080",
+            },
+          },
+          required: ["action", "confirmed"],
+        },
+      },
+    ],
+  },
+];
+
+async function executePcTool(
+  supabase: ReturnType<typeof createClient>,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const pcName = String(args.pc_name ?? "Dell OptiPlex 3080").trim();
+  const { data: hb } = await supabase
+    .from("pc_heartbeats")
+    .select("*")
+    .eq("pc_name", pcName)
+    .maybeSingle();
+
+  const online = Boolean(
+    hb && Date.now() - new Date(hb.updated_at).getTime() <= 30_000,
+  );
+
+  if (name === "get_pc_status") {
+    if (!hb) {
+      return {
+        pc_name: pcName,
+        online: false,
+        detail: "Belum ada data heartbeat dari PC Agent.",
+      };
+    }
+    return {
+      pc_name: pcName,
+      online,
+      metrics: hb.metrics ?? {},
+      notifications: hb.notifications ?? [],
+      last_seen: hb.updated_at,
+    };
+  }
+
+  if (name === "request_pc_power_action") {
+    const action = String(args.action ?? "").toLowerCase();
+    const confirmed = Boolean(args.confirmed);
+    if (!["sleep", "restart", "shutdown"].includes(action)) {
+      return { ok: false, detail: `Aksi '${action}' tidak diizinkan.` };
+    }
+    if (!online) {
+      return {
+        ok: false,
+        online: false,
+        detail: `PC ${pcName} sedang offline / PC Agent tidak aktif, jadi perintah ${action} tidak bisa dikirim.`,
+      };
+    }
+    if (!confirmed) {
+      return {
+        ok: false,
+        needs_confirmation: true,
+        online: true,
+        detail: `PC ${pcName} sedang online. Minta konfirmasi eksplisit pengguna sebelum menjalankan ${action}.`,
+      };
+    }
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action,
+      status: "pending",
+    });
+    if (error) return { ok: false, detail: error.message };
+    await supabase.from("audit_logs").insert({
+      action: `ai.pc.${action}`,
+      target: pcName,
+      result: "QUEUED",
+      detail: "Triggered by DIAN AI voice/chat tool",
+    });
+    return {
+      ok: true,
+      action,
+      pc_name: pcName,
+      detail: `Perintah ${action} sudah dikirim ke antrean PC Agent dan akan dijalankan dalam beberapa detik.`,
+    };
+  }
+
+  return { ok: false, detail: `Unknown tool: ${name}` };
+}
 
 const SENSITIVE_KEYWORDS = [
   "password",
@@ -172,37 +299,74 @@ Deno.serve(async (req: Request) => {
       let reply = "";
       if (aiProvider === "gemini") {
         if (!aiApiKey) throw new Error("AI_API_KEY belum diset di Secrets.");
-        const contents = (history ?? []).map((m) => ({
-          role: m.role === "assistant" ? "model" : "user",
-          parts: [{ text: m.content }],
-        }));
-        const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${aiModel}:generateContent?key=${encodeURIComponent(aiApiKey)}`,
-          {
+        const contents: Array<Record<string, unknown>> = (history ?? []).map(
+          (m) => ({
+            role: m.role === "assistant" ? "model" : "user",
+            parts: [{ text: m.content }],
+          }),
+        );
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${aiModel}:generateContent?key=${encodeURIComponent(aiApiKey)}`;
+
+        // Up to 2 tool-calling turns so DIAN can check PC status or queue confirmed power actions.
+        for (let step = 0; step < 3; step++) {
+          const resp = await fetch(geminiUrl, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               system_instruction: { parts: [{ text: systemPrompt }] },
               contents,
+              tools: GEMINI_PC_TOOLS,
             }),
-          },
-        );
-        if (!resp.ok) {
-          const statusLabel =
-            resp.status === 429 ? "RATE_LIMITED_429" : `HTTP_${resp.status}`;
-          await supabase.from("ai_usage_logs").insert({
-            provider: aiProvider,
-            model: aiModel,
-            status: statusLabel,
           });
-          const errText = await resp.text();
-          return jsonResponse({ detail: `AI Error: ${errText}` }, 502);
+          if (!resp.ok) {
+            const statusLabel =
+              resp.status === 429 ? "RATE_LIMITED_429" : `HTTP_${resp.status}`;
+            await supabase.from("ai_usage_logs").insert({
+              provider: aiProvider,
+              model: aiModel,
+              status: statusLabel,
+            });
+            const errText = await resp.text();
+            return jsonResponse({ detail: `AI Error: ${errText}` }, 502);
+          }
+
+          const data = await resp.json();
+          const parts = (data.candidates?.[0]?.content?.parts ?? []) as Array<
+            Record<string, unknown>
+          >;
+          const fnCallPart = parts.find((p) => p.functionCall != null);
+
+          if (fnCallPart) {
+            const fnCall = fnCallPart.functionCall as {
+              name: string;
+              args?: Record<string, unknown>;
+            };
+            const toolResult = await executePcTool(
+              supabase,
+              fnCall.name,
+              fnCall.args ?? {},
+            );
+            contents.push({ role: "model", parts });
+            contents.push({
+              role: "user",
+              parts: [
+                {
+                  functionResponse: {
+                    name: fnCall.name,
+                    response: toolResult,
+                  },
+                },
+              ],
+            });
+            continue;
+          }
+
+          reply = parts
+            .map((p) => String(p.text ?? ""))
+            .join("")
+            .trim();
+          break;
         }
-        const data = await resp.json();
-        reply = (data.candidates?.[0]?.content?.parts ?? [])
-          .map((p: { text?: string }) => p.text ?? "")
-          .join("")
-          .trim();
       } else {
         if (!aiApiKey) throw new Error("AI_API_KEY belum diset di Secrets.");
         const base = (aiBaseUrl || "https://api.openai.com/v1").replace(
