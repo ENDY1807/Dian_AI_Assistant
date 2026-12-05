@@ -227,7 +227,8 @@ class _WeatherAndSemiCircleLimitRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IntrinsicHeight(
+    return SizedBox(
+      height: 174,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

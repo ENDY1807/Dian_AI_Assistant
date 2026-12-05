@@ -86,8 +86,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         child: TextField(
                           controller: _weatherCityCtrl,
                           decoration: const InputDecoration(
-                            labelText: 'Kota Cuaca (Open-Meteo)',
-                            hintText: 'Jakarta',
+                            labelText: 'Kota Cuaca (kosong/Auto = lokasi HP)',
+                            hintText: 'Bandung',
                           ),
                         ),
                       ),

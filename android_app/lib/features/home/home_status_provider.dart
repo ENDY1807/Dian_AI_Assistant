@@ -286,21 +286,58 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
   }
 
   Future<WeatherInfo?> _fetchWeather(String city) async {
-    final queryCity = city.trim().isEmpty ? 'Jakarta' : city.trim();
+    final configured = city.trim();
     try {
-      final geoResp = await http
-          .get(Uri.parse(
-            'https://geocoding-api.open-meteo.com/v1/search?name=${Uri.encodeComponent(queryCity)}&count=1&language=id&format=json',
-          ))
-          .timeout(const Duration(seconds: 4));
-      if (geoResp.statusCode != 200) return null;
-      final geoData = jsonDecode(geoResp.body) as Map<String, dynamic>;
-      final results = (geoData['results'] as List?) ?? [];
-      if (results.isEmpty) return null;
-      final place = results.first as Map<String, dynamic>;
-      final lat = (place['latitude'] as num).toDouble();
-      final lon = (place['longitude'] as num).toDouble();
-      final resolvedName = (place['name'] ?? queryCity).toString();
+      double lat = -6.9175;
+      double lon = 107.6191;
+      var resolvedName = 'Bandung';
+
+      // Auto-detect phone/device current city via GeoIP; fall back to Bandung.
+      var resolvedFromGeo = false;
+      if (configured.isEmpty ||
+          configured.toLowerCase() == 'auto' ||
+          configured.toLowerCase() == 'bandung') {
+        try {
+          final ipGeo = await http
+              .get(Uri.parse('https://get.geojs.io/v1/ip/geo.json'))
+              .timeout(const Duration(seconds: 3));
+          if (ipGeo.statusCode == 200) {
+            final g = jsonDecode(ipGeo.body) as Map<String, dynamic>;
+            final parsedLat = double.tryParse((g['latitude'] ?? '').toString());
+            final parsedLon =
+                double.tryParse((g['longitude'] ?? '').toString());
+            final detectedCity = (g['city'] ?? '').toString().trim();
+            if (parsedLat != null &&
+                parsedLon != null &&
+                detectedCity.isNotEmpty) {
+              lat = parsedLat;
+              lon = parsedLon;
+              resolvedName = detectedCity;
+              resolvedFromGeo = true;
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!resolvedFromGeo &&
+          configured.isNotEmpty &&
+          configured.toLowerCase() != 'auto') {
+        final geoResp = await http
+            .get(Uri.parse(
+              'https://geocoding-api.open-meteo.com/v1/search?name=${Uri.encodeComponent(configured)}&count=1&language=id&format=json',
+            ))
+            .timeout(const Duration(seconds: 4));
+        if (geoResp.statusCode == 200) {
+          final geoData = jsonDecode(geoResp.body) as Map<String, dynamic>;
+          final results = (geoData['results'] as List?) ?? [];
+          if (results.isNotEmpty) {
+            final place = results.first as Map<String, dynamic>;
+            lat = (place['latitude'] as num).toDouble();
+            lon = (place['longitude'] as num).toDouble();
+            resolvedName = (place['name'] ?? configured).toString();
+          }
+        }
+      }
 
       final wxResp = await http
           .get(Uri.parse(
@@ -312,10 +349,12 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
       final cur = wxData['current'] as Map<String, dynamic>;
       return WeatherInfo(
         city: resolvedName,
-        temperatureC: (cur['temperature_2m'] as num).toDouble(),
-        condition: _describeWmoCode((cur['weather_code'] as num).toInt()),
-        humidity: (cur['relative_humidity_2m'] as num).toInt(),
-        windKmh: (cur['wind_speed_10m'] as num).toDouble(),
+        temperatureC: (cur['temperature_2m'] as num?)?.toDouble() ?? 0.0,
+        condition: _describeWmoCode(
+          (cur['weather_code'] as num?)?.toInt() ?? 0,
+        ),
+        humidity: (cur['relative_humidity_2m'] as num?)?.toInt() ?? 0,
+        windKmh: (cur['wind_speed_10m'] as num?)?.toDouble() ?? 0.0,
       );
     } catch (_) {
       return null;

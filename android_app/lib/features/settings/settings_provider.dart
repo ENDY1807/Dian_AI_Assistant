@@ -88,7 +88,7 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
           (map[AppConstants.keyWakeWordEnabled] ?? 'false') == 'true',
       alwaysListen:
           (map[AppConstants.keyAlwaysListen] ?? 'true') == 'true',
-      weatherCity: map[AppConstants.keyWeatherCity] ?? 'Jakarta',
+      weatherCity: map[AppConstants.keyWeatherCity] ?? 'Bandung',
       hasBackendToken: hasBackendToken,
       hasHomeAssistantToken: hasHaToken,
       hasPcAgentToken: hasPcToken,

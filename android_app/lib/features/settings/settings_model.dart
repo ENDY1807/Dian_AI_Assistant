@@ -15,7 +15,7 @@ class JarvisSettings {
     this.voiceVolume = 1.0,
     this.wakeWordEnabled = false,
     this.alwaysListen = true,
-    this.weatherCity = 'Jakarta',
+    this.weatherCity = 'Bandung',
     this.hasBackendToken = false,
     this.hasHomeAssistantToken = false,
     this.hasPcAgentToken = false,
