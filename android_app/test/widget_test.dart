@@ -124,13 +124,14 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('DIAN AI'), findsOneWidget);
     expect(find.text('CUACA'), findsOneWidget);
     expect(find.text('LIMIT AI'), findsOneWidget);
-    expect(find.text('AI Engine'), findsOneWidget);
-    expect(find.text('Home Assistant'), findsOneWidget);
     expect(find.text('Dell OptiPlex 3080'), findsOneWidget);
-    expect(find.text('NOTIFIKASI PC (Dell OptiPlex 3080)'), findsOneWidget);
+    expect(find.text('CPU'), findsOneWidget);
+    expect(find.text('RAM'), findsOneWidget);
+    expect(find.text('DISK'), findsOneWidget);
+    expect(find.text('DIAN AI'), findsNothing);
+    expect(find.text('MIC DIJEDA'), findsNothing);
 
     expect(
       ContinuousVoiceNotifier.isMuteCommand('Dian jangan mendengar dulu ya'),
@@ -141,8 +142,8 @@ void main() {
       isFalse,
     );
 
-    // Unconfigured services honestly show NOT SET.
-    expect(find.text('NOT SET'), findsWidgets);
+    // PC is offline in test environment.
+    expect(find.text('OFFLINE'), findsWidgets);
 
     // Navigate through all tabs.
     await tester.tap(find.text('Assistant'));
