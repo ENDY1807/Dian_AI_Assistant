@@ -1,6 +1,8 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
 import ctypes
+import os
+from pathlib import Path
 import platform
 import secrets
 import subprocess
@@ -69,17 +71,61 @@ def _execute_windows_power(action: str) -> None:
         subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
 
 
+def _discover_start_menu_apps() -> dict[str, str]:
+    """Scan Windows Start Menu shortcuts (.lnk) so DIAN can launch any installed app."""
+    if platform.system() != "Windows":
+        return {}
+    roots = [
+        Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData"))
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs",
+        Path(os.environ.get("APPDATA", ""))
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs",
+    ]
+    apps: dict[str, str] = {}
+    for root in roots:
+        if not root.exists():
+            continue
+        for lnk in root.rglob("*.lnk"):
+            name = lnk.stem.strip()
+            lowered = name.lower()
+            if not name or "uninstall" in lowered or "readme" in lowered:
+                continue
+            apps.setdefault(lowered, str(lnk))
+    return apps
+
+
+_START_MENU_CACHE: dict[str, str] = _discover_start_menu_apps()
+
+
 def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
     if platform.system() != "Windows":
         return
     target = str(payload.get("target", "")).strip()
     key = target.lower()
 
-    if action == "open_app":
+    if action in {"open_app", "open_any_app"}:
         cmd = ALLOWED_APPS.get(key)
-        if not cmd:
-            raise ValueError(f"App '{target}' is not in the allowed whitelist.")
-        subprocess.Popen(cmd, shell=False)
+        if cmd:
+            subprocess.Popen(cmd, shell=False)
+            return
+        global _START_MENU_CACHE
+        if not _START_MENU_CACHE:
+            _START_MENU_CACHE = _discover_start_menu_apps()
+        exact = _START_MENU_CACHE.get(key)
+        if exact:
+            os.startfile(exact)
+            return
+        matches = [path for name, path in _START_MENU_CACHE.items() if key in name]
+        if matches:
+            os.startfile(matches[0])
+            return
+        raise ValueError(f"Aplikasi '{target}' tidak ditemukan di Start Menu.")
     elif action == "open_url":
         if not (key.startswith("http://") or key.startswith("https://")):
             raise ValueError("URL must start with http:// or https://")
@@ -108,12 +154,28 @@ def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
             user32.keybd_event(vk, 0, 0x0002, 0)
 
 
+def _execute_approved_command(payload: dict[str, Any]) -> None:
+    if platform.system() != "Windows":
+        return
+    command = str(payload.get("command", "")).strip()
+    if not command:
+        return
+    blocked = ("format ", "diskpart", "rm -rf", "del /s", "rd /s", "bcdedit")
+    if any(b in command.lower() for b in blocked):
+        return
+    subprocess.Popen(
+        ["powershell", "-NoProfile", "-Command", command],
+        shell=False,
+    )
+
+
 async def _supabase_heartbeat_loop() -> None:
     url = settings.supabase_api_url.strip().rstrip("/")
     token = settings.supabase_api_token.strip()
     if not url or not token:
         return
 
+    installed_names = sorted(_START_MENU_CACHE.keys())[:120]
     async with httpx.AsyncClient(timeout=8.0) as client:
         while True:
             try:
@@ -121,6 +183,7 @@ async def _supabase_heartbeat_loop() -> None:
                     "pc_name": settings.pc_name,
                     "metrics": metrics(),
                     "notifications": notifications(),
+                    "installed_apps": installed_names,
                 }
                 resp = await client.post(
                     f"{url}/pc/heartbeat",
@@ -134,9 +197,20 @@ async def _supabase_heartbeat_loop() -> None:
                         cmd_payload = cmd.get("payload") or {}
                         if act in {"shutdown", "restart", "sleep"}:
                             _execute_windows_power(act)
-                        elif act in {"open_app", "open_url", "media_control", "close_app"}:
+                        elif act in {
+                            "open_app",
+                            "open_any_app",
+                            "open_url",
+                            "media_control",
+                            "close_app",
+                        }:
                             try:
                                 _execute_windows_app_action(act, cmd_payload)
+                            except Exception:
+                                pass
+                        elif act == "run_pc_command":
+                            try:
+                                _execute_approved_command(cmd_payload)
                             except Exception:
                                 pass
             except Exception:

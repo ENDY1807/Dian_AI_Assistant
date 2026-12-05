@@ -13,7 +13,7 @@ Gaya berpikir, ketik, dan bicara (PENTING):
 Kemampuan & Tool kamu:
 - Memori jangka panjang: Gunakan save_memory secara proaktif saat pengguna menceritakan preferensi, proyek, jadwal, catatan, atau hal penting yang perlu diingat (kecuali password/token/API key, jangan pernah simpan itu). Gunakan search_memories saat perlu mengingat konteks atau catatan lama.
 - Sistem Aplikasi DIAN AI: Gunakan control_app_system jika pengguna meminta pindah halaman/tab di aplikasi (home, assistant, smart_home, pc_control, memory, settings), refresh status dashboard, mengaktifkan/mematikan mode hemat RAM, atau mute mic.
-- PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi. Gunakan control_pc_app untuk membuka aplikasi (chrome, edge, notepad, calculator, explorer, vscode, spotify, whatsapp, discord, settings, taskmgr), membuka link/website (misal youtube/google), atau kontrol media/volume (volume_up, volume_down, volume_mute, play_pause, next_track, prev_track). Gunakan request_pc_power_action untuk sleep/restart/shutdown. Jika ada permintaan izin yang menunggu persetujuan dan pengguna bilang "izinkan/ya/oke" atau "tolak/jangan", gunakan respond_pc_permission.`;
+- PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi dan daftar aplikasi terinstall. Gunakan control_pc_app untuk membuka aplikasi apa saja yang terinstall di PC (open_any_app, atau open_app), membuka link/website (open_url), kontrol media/volume (media_control), atau menutup aplikasi (close_app). Gunakan run_pc_command jika pengguna meminta menjalankan tugas/perintah khusus di PC — perintah ini SELALU meminta izin pengguna terlebih dahulu lewat dialog HP (awaiting_approval). Gunakan request_pc_power_action untuk sleep/restart/shutdown. Jika ada permintaan izin yang menunggu persetujuan dan pengguna bilang "izinkan/ya/oke" atau "tolak/jangan", gunakan respond_pc_permission.`;
 
 const GEMINI_DIAN_TOOLS = [
   {
@@ -103,19 +103,25 @@ const GEMINI_DIAN_TOOLS = [
       {
         name: "control_pc_app",
         description:
-          "Buka aplikasi whitelist di PC, buka URL website di browser PC, kontrol volume/media PC, atau tutup aplikasi whitelist.",
+          "Buka aplikasi apa saja yang terinstall di PC (open_any_app), buka URL website di browser PC, kontrol volume/media PC, atau tutup aplikasi.",
         parameters: {
           type: "OBJECT",
           properties: {
             action: {
               type: "STRING",
-              enum: ["open_app", "open_url", "media_control", "close_app"],
+              enum: [
+                "open_any_app",
+                "open_app",
+                "open_url",
+                "media_control",
+                "close_app",
+              ],
               description: "Jenis aksi pada PC",
             },
             target: {
               type: "STRING",
               description:
-                "Untuk open_app/close_app: chrome, edge, notepad, calc, explorer, vscode, spotify, whatsapp, discord, settings, taskmgr. Untuk open_url: URL https://... Lengkap. Untuk media_control: volume_up, volume_down, volume_mute, play_pause, next_track, prev_track.",
+                "Nama aplikasi apa saja di PC (mis. steam, obs, capcut, chrome, word, excel, dll.), URL https://..., atau media_control (volume_up, volume_down, volume_mute, play_pause, next_track, prev_track).",
             },
             pc_name: {
               type: "STRING",
@@ -123,6 +129,29 @@ const GEMINI_DIAN_TOOLS = [
             },
           },
           required: ["action", "target"],
+        },
+      },
+      {
+        name: "run_pc_command",
+        description:
+          "Ajukan perintah PowerShell/sistem khusus di PC yang wajib disetujui pengguna melalui dialog izin di HP sebelum dijalankan.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            command: {
+              type: "STRING",
+              description: "Perintah PowerShell yang diminta pengguna",
+            },
+            reason: {
+              type: "STRING",
+              description: "Penjelasan singkat apa yang dilakukan perintah ini",
+            },
+            pc_name: {
+              type: "STRING",
+              description: "Nama PC target, default Dell OptiPlex 3080",
+            },
+          },
+          required: ["command", "reason"],
         },
       },
       {
@@ -291,6 +320,7 @@ async function executeDianTool(
       online,
       metrics: hb.metrics ?? {},
       notifications: hb.notifications ?? [],
+      installed_apps: hb.installed_apps ?? [],
       last_seen: hb.updated_at,
     };
   }
@@ -352,7 +382,10 @@ async function executeDianTool(
         detail: `PC ${pcName} sedang offline / PC Agent tidak aktif, jadi tidak bisa menjalankan ${action}.`,
       };
     }
-    if (!["open_app", "open_url", "media_control", "close_app"].includes(action)) {
+    if (
+      !["open_any_app", "open_app", "open_url", "media_control", "close_app"]
+        .includes(action)
+    ) {
       return { ok: false, detail: `Aksi '${action}' tidak diizinkan.` };
     }
     if (!target) {
@@ -393,6 +426,53 @@ async function executeDianTool(
           target,
           detail: `Perintah ${action} (${target}) sudah dikirim ke PC Agent dan akan berjalan dalam beberapa detik.`,
         };
+  }
+
+  if (name === "run_pc_command") {
+    const command = String(args.command ?? "").trim();
+    const reason = String(args.reason ?? "").trim();
+    if (!online) {
+      return {
+        ok: false,
+        online: false,
+        detail: `PC ${pcName} sedang offline / PC Agent tidak aktif.`,
+      };
+    }
+    const blocked = [
+      "format ",
+      "diskpart",
+      "rm -rf",
+      "del /s",
+      "rd /s",
+      "remove-item -recurse -force c:\\",
+      "bcdedit",
+      "reg delete hklm",
+    ];
+    if (blocked.some((b) => command.toLowerCase().includes(b))) {
+      return {
+        ok: false,
+        detail: "Perintah destruktif sistem diblokir demi keamanan.",
+      };
+    }
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action: "run_pc_command",
+      payload: { command },
+      status: "awaiting_approval",
+      reason: reason || `Jalankan perintah di PC: ${command}`,
+    });
+    if (error) return { ok: false, detail: error.message };
+    await supabase.from("audit_logs").insert({
+      action: "ai.pc.run_pc_command",
+      target: command.slice(0, 120),
+      result: "AWAITING_APPROVAL",
+      detail: pcName,
+    });
+    return {
+      ok: false,
+      needs_confirmation: true,
+      detail: `Permintaan izin untuk menjalankan "${command}" sudah dikirim ke layar dashboard HP. Tunggu pengguna menekan Izinkan atau menyetujui via suara.`,
+    };
   }
 
   return { ok: false, detail: `Unknown tool: ${name}` };
@@ -797,8 +877,9 @@ Deno.serve(async (req: Request) => {
     const pcName = String(body.pc_name ?? "Dell OptiPlex 3080").trim();
     const metrics = body.metrics ?? {};
     const notifications = body.notifications ?? [];
-    const screenBase64 =
-      typeof body.screen_base64 === "string" ? body.screen_base64 : null;
+    const installedApps = Array.isArray(body.installed_apps)
+      ? body.installed_apps
+      : undefined;
 
     const upsertData: Record<string, unknown> = {
       pc_name: pcName,
@@ -806,8 +887,8 @@ Deno.serve(async (req: Request) => {
       notifications,
       updated_at: new Date().toISOString(),
     };
-    if (screenBase64 !== null) {
-      upsertData.screen_base64 = screenBase64;
+    if (installedApps !== undefined) {
+      upsertData.installed_apps = installedApps;
     }
 
     const { error: hbErr } = await supabase
