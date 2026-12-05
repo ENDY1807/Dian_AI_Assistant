@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     ai_provider: str = "gemini"  # openai | gemini | ollama
     ai_api_key: str = ""
-    ai_model: str = "gemini-2.5-flash"
+    ai_model: str = "gemini-3.5-flash-lite"
     ai_base_url: str = ""
 
     ha_url: str = ""
