@@ -85,6 +85,11 @@ class _PcControlScreenState extends ConsumerState<PcControlScreen> {
                 onSelectionChanged: (s) => setState(() => _section = s.first),
               ),
               IconButton(
+                icon: const Icon(Icons.settings_outlined, color: JarvisColors.cyan),
+                tooltip: 'Atur Koneksi PC',
+                onPressed: widget.onOpenSettings,
+              ),
+              IconButton(
                 icon: const Icon(Icons.refresh, color: JarvisColors.cyan),
                 onPressed: () => ref.read(pcControlProvider.notifier).refresh(),
               ),
