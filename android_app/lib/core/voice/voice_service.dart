@@ -153,8 +153,14 @@ class ContinuousVoiceNotifier extends Notifier<ContinuousVoiceState> {
           );
           final reply =
               await ref.read(assistantProvider.notifier).sendMessage(words);
-          if (reply != null) {
+          if (reply != null && reply.trim().isNotEmpty) {
+            state = state.copyWith(statusText: 'DIAN menjawab...');
             await voice.speak(reply, settings);
+          } else {
+            final err = ref.read(assistantProvider).value?.errorMessage ??
+                'Maaf, backend DIAN belum tersambung.';
+            state = state.copyWith(statusText: err);
+            await voice.speak(err, settings);
           }
           _processingCommand = false;
 
@@ -270,9 +276,11 @@ class VoiceService {
     } catch (_) {}
 
     _isSpeaking = true;
+    await _tts.awaitSpeakCompletion(true);
     _tts.setCompletionHandler(() => _isSpeaking = false);
     _tts.setCancelHandler(() => _isSpeaking = false);
     await _tts.speak(text);
+    _isSpeaking = false;
   }
 
   Future<void> stopSpeaking() async {
