@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 import mss
-from PIL import Image
+from PIL import Image, ImageGrab
 import psutil
 from fastapi import Depends, FastAPI, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -46,19 +46,24 @@ def _execute_windows_power(action: str) -> None:
 
 
 def _capture_screen_jpeg() -> bytes:
-    with mss.mss() as sct:
-        monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
-        shot = sct.grab(monitor)
-        img = Image.frombytes("RGB", shot.size, shot.rgb)
-        if img.width > 960:
-            ratio = 960 / img.width
-            img = img.resize(
-                (960, max(1, int(img.height * ratio))),
-                Image.Resampling.BILINEAR,
-            )
-        buf = BytesIO()
-        img.save(buf, format="JPEG", quality=55, optimize=True)
-        return buf.getvalue()
+    img: Image.Image | None = None
+    try:
+        with mss.mss() as sct:
+            monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+            shot = sct.grab(monitor)
+            img = Image.frombytes("RGB", shot.size, shot.rgb)
+    except Exception:
+        img = ImageGrab.grab()
+
+    if img.width > 960:
+        ratio = 960 / img.width
+        img = img.resize(
+            (960, max(1, int(img.height * ratio))),
+            Image.Resampling.BILINEAR,
+        )
+    buf = BytesIO()
+    img.save(buf, format="JPEG", quality=55, optimize=True)
+    return buf.getvalue()
 
 
 async def _supabase_heartbeat_loop() -> None:
@@ -224,8 +229,14 @@ def notifications() -> list[dict[str, Any]]:
 
 @app.get("/screen", dependencies=[Depends(verify_token)])
 def screen_capture() -> Response:
-    jpeg_bytes = _capture_screen_jpeg()
-    return Response(content=jpeg_bytes, media_type="image/jpeg")
+    try:
+        jpeg_bytes = _capture_screen_jpeg()
+        return Response(content=jpeg_bytes, media_type="image/jpeg")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Screen capture unavailable (session locked or non-interactive): {exc}",
+        ) from exc
 
 
 @app.post("/power", dependencies=[Depends(verify_token)])
