@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/constants/app_constants.dart';
 import '../../core/theme/jarvis_theme.dart';
 import '../../core/voice/voice_service.dart';
 import '../../core/widgets/jarvis_widgets.dart';
@@ -71,6 +72,48 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         );
       }
     }
+  }
+
+  Future<void> _promptTokenDialog() async {
+    final ctrl = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: JarvisColors.surface,
+        title: const Text('DIAN Access Token'),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: 'Masukkan DIAN_API_TOKEN',
+            hintText: 'Token dari backend / Supabase Secrets',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final val = ctrl.text.trim();
+              if (val.isEmpty) return;
+              final secure = ref.read(secureStorageProvider);
+              await secure.write(AppConstants.secureBackendToken, val);
+              await secure.write(AppConstants.securePcAgentToken, val);
+              ref.invalidate(settingsProvider);
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Token disimpan. Coba kirim pesan lagi.')),
+                );
+              }
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showHistorySheet(AssistantState state) {
@@ -263,8 +306,14 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                       ),
                     ),
                     TextButton(
-                      onPressed: widget.onOpenSettings,
-                      child: const Text('Settings'),
+                      onPressed: chatState.errorMessage!.contains('401')
+                          ? _promptTokenDialog
+                          : widget.onOpenSettings,
+                      child: Text(
+                        chatState.errorMessage!.contains('401')
+                            ? 'Isi Token'
+                            : 'Settings',
+                      ),
                     ),
                   ],
                 ),
