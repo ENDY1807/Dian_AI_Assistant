@@ -14,7 +14,7 @@ class AppConstants {
   // Built-in / compile-time (--dart-define) connection defaults
   static const String defaultBackendUrl = String.fromEnvironment(
     'DIAN_BACKEND_URL',
-    defaultValue: 'http://127.0.0.1:8000',
+    defaultValue: 'https://tpgmyldaacpeorilyoog.supabase.co/functions/v1/dian-api',
   );
   static const String defaultBackendToken = String.fromEnvironment(
     'DIAN_BACKEND_TOKEN',
