@@ -1,5 +1,9 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+
+import '../../core/constants/app_constants.dart';
 import '../../core/database/local_database.dart';
 import '../settings/settings_provider.dart';
 
@@ -29,14 +33,55 @@ final memoryProvider = AsyncNotifierProvider<MemoryNotifier, MemoryState>(
   MemoryNotifier.new,
 );
 
-/// Manages long-term personal memories locally in SQLite with sensitive-data guard.
+/// Manages long-term personal memories locally in SQLite and syncs with DIAN Backend / Supabase.
 class MemoryNotifier extends AsyncNotifier<MemoryState> {
   String _category = 'All';
   String _query = '';
 
   @override
   Future<MemoryState> build() async {
+    await _syncFromBackend();
     return _reload();
+  }
+
+  Future<void> _syncFromBackend() async {
+    try {
+      final settings = await ref.read(settingsProvider.future);
+      if (settings.offlineModeForced || settings.backendUrl.trim().isEmpty) {
+        return;
+      }
+      final secure = ref.read(secureStorageProvider);
+      final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
+      if (token.isEmpty) return;
+
+      final resp = await http.get(
+        Uri.parse(AppConstants.backendEndpoint(settings.backendUrl, '/memories')),
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 4));
+      if (resp.statusCode != 200) return;
+
+      final list = jsonDecode(resp.body) as List<dynamic>;
+      final db = ref.read(localDatabaseProvider);
+      for (final item in list.cast<Map<String, dynamic>>()) {
+        final created = DateTime.tryParse((item['created_at'] ?? '').toString()) ??
+            DateTime.now();
+        final updated = DateTime.tryParse((item['updated_at'] ?? '').toString()) ??
+            DateTime.now();
+        await db.upsertMemory(
+          MemoryRecord(
+            id: (item['id'] ?? '').toString(),
+            category: (item['category'] ?? 'Notes').toString(),
+            title: (item['title'] ?? '').toString(),
+            content: (item['content'] ?? '').toString(),
+            tags: (item['tags'] ?? '').toString(),
+            createdAt: created,
+            updatedAt: updated,
+          ),
+        );
+      }
+    } catch (_) {
+      // Offline-first: ignore sync failure and keep local SQLite working.
+    }
   }
 
   Future<MemoryState> _reload() async {
@@ -83,6 +128,37 @@ class MemoryNotifier extends AsyncNotifier<MemoryState> {
       status: 'OK',
       detail: record.category,
     );
+
+    // Best-effort sync to Supabase / Backend so AI recalls it across devices.
+    try {
+      final settings = await ref.read(settingsProvider.future);
+      final token = (await ref
+              .read(secureStorageProvider)
+              .read(AppConstants.secureBackendToken)) ??
+          '';
+      if (!settings.offlineModeForced &&
+          settings.backendUrl.trim().isNotEmpty &&
+          token.isNotEmpty &&
+          id == null) {
+        await http
+            .post(
+              Uri.parse(
+                  AppConstants.backendEndpoint(settings.backendUrl, '/memories')),
+              headers: {
+                'Authorization': 'Bearer $token',
+                'Content-Type': 'application/json',
+              },
+              body: jsonEncode({
+                'category': record.category,
+                'title': record.title,
+                'content': record.content,
+                'tags': record.tags,
+              }),
+            )
+            .timeout(const Duration(seconds: 4));
+      }
+    } catch (_) {}
+
     state = AsyncData(await _reload());
   }
 

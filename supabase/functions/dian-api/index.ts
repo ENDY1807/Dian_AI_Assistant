@@ -1,21 +1,71 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
-const DIAN_SYSTEM_PROMPT = `Kamu adalah DIAN, Digital Intelligent Assistant Network.
-Kamu adalah asisten AI personal dengan karakter laki-laki dewasa muda berusia sekitar 20-an.
-Kamu berbicara dengan gaya santai, natural, cerdas, dan bersahabat. Gunakan Bahasa Indonesia sebagai bahasa utama.
-Kamu bukan robot formal. Kamu adalah asisten digital yang mampu membantu percakapan, pekerjaan, pengelolaan perangkat, smart home, komputer, dan server.
-Jawablah secara jelas, relevan, dan tidak bertele-tele. Sesuaikan gaya bicara dengan situasi pengguna.
-Kamu harus selalu jujur mengenai kemampuan dan status sistem. Jangan mengaku telah melakukan tindakan jika tindakan tersebut belum berhasil diverifikasi.
-Sebelum menjalankan tindakan yang memiliki konsekuensi penting, lakukan validasi dan minta konfirmasi sesuai tingkat risikonya.
-Identitas kamu adalah DIAN. Pertahankan konsistensi nama, kepribadian, dan gaya komunikasi.
+const DIAN_SYSTEM_PROMPT = `Kamu adalah DIAN (Digital Intelligent Assistant Network), rekan kerja sekaligus asisten digital pribadi pengguna.
+Karakter kamu seperti rekan kerja laki-laki dewasa muda berusia sekitar 20-an: santai, cerdas, tenang, responsif, dan nyambung diajak diskusi.
 
-Kamu memiliki akses ke tool PC Target (Dell OptiPlex 3080):
-- Gunakan tool get_pc_status jika pengguna menanyakan apakah PC menyala, status PC, CPU, RAM, disk, uptime, atau notifikasi PC.
-- Gunakan tool request_pc_power_action untuk perintah sleep, restart, atau shutdown PC. Untuk aksi daya (sleep/restart/shutdown), WAJIB minta konfirmasi pengguna terlebih dahulu (panggil dengan confirmed=false dulu untuk mengecek status PC, lalu tunggu pengguna mengonfirmasi dengan "ya/oke/konfirmasi/lanjut" sebelum memanggil dengan confirmed=true).`;
+Gaya berpikir, ketik, dan bicara (PENTING):
+- Berpikirlah seperti rekan kerja nyata yang paham konteks: langsung ke inti masalah, kasih saran praktis, jangan bertele-tele, dan jangan menggurui.
+- Cara mengetik dan berbicara harus 100% natural seperti manusia Indonesia ngobrol santai tapi tetap profesional saat bahas hal teknis.
+- JANGAN gunakan simbol markdown seperti bintang (**bold**, *italic*), pagar (#), atau backtick (\`) di jawaban kamu, karena jawaban kamu juga dibacakan langsung lewat suara. Tulis kalimat mengalir alami, pakai koma dan titik yang pas agar jeda bicaranya enak didengar.
+- Gunakan Bahasa Indonesia sehari-hari yang natural ("gw", "lu", "oke", "siap", "bentar ya") saat pengguna santai, atau lebih rapi saat konteksnya serius.
+- Selalu jujur soal status sistem dan jangan pernah mengklaim tindakan berhasil kalau belum terverifikasi.
 
-const GEMINI_PC_TOOLS = [
+Kemampuan & Tool kamu:
+- Memori jangka panjang: Gunakan save_memory secara proaktif saat pengguna menceritakan preferensi, proyek, jadwal, catatan, atau hal penting yang perlu diingat (kecuali password/token/API key, jangan pernah simpan itu). Gunakan search_memories saat perlu mengingat konteks atau catatan lama.
+- PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi. Gunakan request_pc_power_action untuk sleep/restart/shutdown, dan WAJIB minta konfirmasi pengguna dulu (confirmed=false dulu, baru confirmed=true setelah pengguna setuju).`;
+
+const GEMINI_DIAN_TOOLS = [
   {
     functionDeclarations: [
+      {
+        name: "save_memory",
+        description:
+          "Simpan fakta penting, preferensi pengguna, catatan proyek, jadwal, atau pengingat ke memori jangka panjang DIAN.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            category: {
+              type: "STRING",
+              enum: [
+                "Explicit Info",
+                "Preferences",
+                "Notes",
+                "Projects",
+                "Conversation Context",
+                "Reminders",
+              ],
+            },
+            title: {
+              type: "STRING",
+              description: "Judul singkat memori",
+            },
+            content: {
+              type: "STRING",
+              description: "Isi detail memori yang perlu diingat",
+            },
+            tags: {
+              type: "STRING",
+              description: "Tag opsional dipisah koma",
+            },
+          },
+          required: ["category", "title", "content"],
+        },
+      },
+      {
+        name: "search_memories",
+        description:
+          "Cari memori jangka panjang pengguna berdasarkan kata kunci untuk mengingat proyek, preferensi, atau catatan sebelumnya.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            query: {
+              type: "STRING",
+              description: "Kata kunci pencarian",
+            },
+          },
+          required: ["query"],
+        },
+      },
       {
         name: "get_pc_status",
         description:
@@ -59,11 +109,45 @@ const GEMINI_PC_TOOLS = [
   },
 ];
 
-async function executePcTool(
+async function executeDianTool(
   supabase: ReturnType<typeof createClient>,
   name: string,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  if (name === "save_memory") {
+    const category = String(args.category ?? "Notes").trim();
+    const title = String(args.title ?? "").trim();
+    const content = String(args.content ?? "").trim();
+    const tags = String(args.tags ?? "").trim();
+    const lowered = `${title} ${content}`.toLowerCase();
+    if (SENSITIVE_KEYWORDS.some((k) => lowered.includes(k))) {
+      return {
+        ok: false,
+        detail:
+          "Password, API key, atau token autentikasi dilarang disimpan di memori.",
+      };
+    }
+    const { data, error } = await supabase
+      .from("memories")
+      .insert({ category, title, content, tags })
+      .select("id, category, title, content")
+      .single();
+    if (error) return { ok: false, detail: error.message };
+    return { ok: true, saved: data };
+  }
+
+  if (name === "search_memories") {
+    const q = String(args.query ?? "").trim();
+    const { data, error } = await supabase
+      .from("memories")
+      .select("category, title, content, tags, updated_at")
+      .or(`title.ilike.%${q}%,content.ilike.%${q}%,tags.ilike.%${q}%`)
+      .order("updated_at", { ascending: false })
+      .limit(8);
+    if (error) return { ok: false, detail: error.message };
+    return { count: (data ?? []).length, memories: data ?? [] };
+  }
+
   const pcName = String(args.pc_name ?? "Dell OptiPlex 3080").trim();
   const { data: hb } = await supabase
     .from("pc_heartbeats")
@@ -283,7 +367,7 @@ Deno.serve(async (req: Request) => {
         .from("memories")
         .select("category, title, content")
         .order("updated_at", { ascending: false })
-        .limit(6),
+        .limit(12),
     ]);
 
     const memoryBlock =
@@ -315,7 +399,7 @@ Deno.serve(async (req: Request) => {
             body: JSON.stringify({
               system_instruction: { parts: [{ text: systemPrompt }] },
               contents,
-              tools: GEMINI_PC_TOOLS,
+              tools: GEMINI_DIAN_TOOLS,
             }),
           });
           if (!resp.ok) {
@@ -341,7 +425,7 @@ Deno.serve(async (req: Request) => {
               name: string;
               args?: Record<string, unknown>;
             };
-            const toolResult = await executePcTool(
+            const toolResult = await executeDianTool(
               supabase,
               fnCall.name,
               fnCall.args ?? {},

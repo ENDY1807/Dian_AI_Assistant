@@ -244,8 +244,16 @@ class VoiceService {
     }
   }
 
+  static String sanitizeForSpeech(String raw) {
+    return raw
+        .replaceAll(RegExp(r'\*\*|\*|`|#{1,6}\s?'), '')
+        .replaceAll(RegExp(r'\n+'), ', ')
+        .trim();
+  }
+
   Future<void> speak(String text, JarvisSettings settings) async {
-    if (text.trim().isEmpty) return;
+    final cleanText = sanitizeForSpeech(text);
+    if (cleanText.isEmpty) return;
     await stopSpeaking();
     await _tts.setLanguage(settings.voiceLocale);
     await _tts.setSpeechRate(settings.voiceRate);
@@ -279,7 +287,7 @@ class VoiceService {
     await _tts.awaitSpeakCompletion(true);
     _tts.setCompletionHandler(() => _isSpeaking = false);
     _tts.setCancelHandler(() => _isSpeaking = false);
-    await _tts.speak(text);
+    await _tts.speak(cleanText);
     _isSpeaking = false;
   }
 
