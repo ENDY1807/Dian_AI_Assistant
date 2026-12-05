@@ -10,6 +10,21 @@ import '../features/pc_control/pc_control_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/smart_home/smart_home_screen.dart';
 
+class SelectedTabNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void setTab(int index) {
+    if (index >= 0 && index <= 5 && state != index) {
+      state = index;
+    }
+  }
+}
+
+final selectedTabProvider = NotifierProvider<SelectedTabNotifier, int>(
+  SelectedTabNotifier.new,
+);
+
 /// Responsive 6-tab shell supporting phones (NavigationBar) and wider screens (NavigationRail).
 class JarvisShell extends ConsumerStatefulWidget {
   const JarvisShell({super.key});
@@ -19,8 +34,6 @@ class JarvisShell extends ConsumerStatefulWidget {
 }
 
 class _JarvisShellState extends ConsumerState<JarvisShell> {
-  int _selectedIndex = 0;
-
   @override
   void initState() {
     super.initState();
@@ -30,8 +43,7 @@ class _JarvisShellState extends ConsumerState<JarvisShell> {
   }
 
   void _goToTab(int index) {
-    if (index == _selectedIndex) return;
-    setState(() => _selectedIndex = index);
+    ref.read(selectedTabProvider.notifier).setTab(index);
   }
 
   static const _destinations = [
@@ -45,6 +57,8 @@ class _JarvisShellState extends ConsumerState<JarvisShell> {
 
   @override
   Widget build(BuildContext context) {
+    final selectedIndex = ref.watch(selectedTabProvider);
+
     final pages = [
       HomeScreen(onNavigateTab: _goToTab),
       AssistantScreen(onOpenSettings: () => _goToTab(5)),
@@ -63,7 +77,7 @@ class _JarvisShellState extends ConsumerState<JarvisShell> {
                 children: [
                   NavigationRail(
                     backgroundColor: JarvisColors.surface,
-                    selectedIndex: _selectedIndex,
+                    selectedIndex: selectedIndex,
                     onDestinationSelected: _goToTab,
                     labelType: NavigationRailLabelType.all,
                     selectedIconTheme:
@@ -93,21 +107,21 @@ class _JarvisShellState extends ConsumerState<JarvisShell> {
                   ),
                   Expanded(
                     child: IndexedStack(
-                      index: _selectedIndex,
+                      index: selectedIndex,
                       children: pages,
                     ),
                   ),
                 ],
               )
             : IndexedStack(
-                index: _selectedIndex,
+                index: selectedIndex,
                 children: pages,
               ),
       ),
       bottomNavigationBar: isWide
           ? null
           : NavigationBar(
-              selectedIndex: _selectedIndex,
+              selectedIndex: selectedIndex,
               onDestinationSelected: _goToTab,
               labelBehavior:
                   NavigationDestinationLabelBehavior.alwaysShow,

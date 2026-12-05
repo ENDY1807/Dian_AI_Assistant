@@ -12,11 +12,45 @@ Gaya berpikir, ketik, dan bicara (PENTING):
 
 Kemampuan & Tool kamu:
 - Memori jangka panjang: Gunakan save_memory secara proaktif saat pengguna menceritakan preferensi, proyek, jadwal, catatan, atau hal penting yang perlu diingat (kecuali password/token/API key, jangan pernah simpan itu). Gunakan search_memories saat perlu mengingat konteks atau catatan lama.
+- Sistem Aplikasi DIAN AI: Gunakan control_app_system jika pengguna meminta pindah halaman/tab di aplikasi (home, assistant, smart_home, pc_control, memory, settings), refresh status dashboard, mengaktifkan/mematikan mode hemat RAM, atau mute mic.
 - PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi. Gunakan control_pc_app untuk membuka aplikasi (chrome, edge, notepad, calculator, explorer, vscode, spotify, whatsapp, discord, settings, taskmgr), membuka link/website (misal youtube/google), atau kontrol media/volume (volume_up, volume_down, volume_mute, play_pause, next_track, prev_track). Gunakan request_pc_power_action untuk sleep/restart/shutdown. Jika ada permintaan izin yang menunggu persetujuan dan pengguna bilang "izinkan/ya/oke" atau "tolak/jangan", gunakan respond_pc_permission.`;
 
 const GEMINI_DIAN_TOOLS = [
   {
     functionDeclarations: [
+      {
+        name: "control_app_system",
+        description:
+          "Kontrol sistem aplikasi DIAN AI di HP pengguna: pindah tab (home, assistant, smart_home, pc_control, memory, settings), refresh status, atau ubah mode low_ram/mute_mic.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            action: {
+              type: "STRING",
+              enum: [
+                "navigate_tab",
+                "refresh_status",
+                "mute_mic",
+                "low_ram_on",
+                "low_ram_off",
+              ],
+            },
+            tab: {
+              type: "STRING",
+              enum: [
+                "home",
+                "assistant",
+                "smart_home",
+                "pc_control",
+                "memory",
+                "settings",
+              ],
+              description: "Nama tab tujuan jika action adalah navigate_tab",
+            },
+          },
+          required: ["action"],
+        },
+      },
       {
         name: "save_memory",
         description:
@@ -157,7 +191,19 @@ async function executeDianTool(
   supabase: ReturnType<typeof createClient>,
   name: string,
   args: Record<string, unknown>,
+  clientActions: Array<Record<string, unknown>>,
 ): Promise<Record<string, unknown>> {
+  if (name === "control_app_system") {
+    const action = String(args.action ?? "").trim();
+    const tab = String(args.tab ?? "").trim();
+    clientActions.push({ action, tab });
+    return {
+      ok: true,
+      queued_on_app: true,
+      action,
+      tab,
+    };
+  }
   if (name === "save_memory") {
     const category = String(args.category ?? "Notes").trim();
     const title = String(args.title ?? "").trim();
@@ -551,6 +597,7 @@ Deno.serve(async (req: Request) => {
 
     try {
       let reply = "";
+      const clientActions: Array<Record<string, unknown>> = [];
       if (aiProvider === "gemini") {
         if (!aiApiKey) throw new Error("AI_API_KEY belum diset di Secrets.");
         const contents: Array<Record<string, unknown>> = (history ?? []).map(
@@ -599,6 +646,7 @@ Deno.serve(async (req: Request) => {
               supabase,
               fnCall.name,
               fnCall.args ?? {},
+              clientActions,
             );
             contents.push({ role: "model", parts });
             contents.push({
@@ -680,6 +728,7 @@ Deno.serve(async (req: Request) => {
         message: assistantMsg,
         provider: aiProvider,
         model: aiModel,
+        client_actions: clientActions,
       });
     } catch (err) {
       return jsonResponse({ detail: String(err) }, 502);

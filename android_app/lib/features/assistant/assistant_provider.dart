@@ -7,6 +7,10 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/database/local_database.dart';
+import '../../core/voice/voice_service.dart';
+import '../../router/jarvis_shell.dart';
+import '../home/home_status_provider.dart';
+import '../pc_control/pc_control_provider.dart';
 import '../settings/settings_provider.dart';
 
 class AssistantState {
@@ -340,7 +344,53 @@ class AssistantNotifier extends AsyncNotifier<AssistantState> {
       throw Exception('HTTP ${resp.statusCode}: ${resp.body}');
     }
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final clientActions = (data['client_actions'] as List?) ?? const [];
+    await _handleClientActions(clientActions);
     final msg = data['message'] as Map<String, dynamic>;
     return msg['content'] as String;
+  }
+
+  Future<void> _handleClientActions(List<dynamic> actions) async {
+    for (final raw in actions) {
+      if (raw is! Map<String, dynamic>) continue;
+      final action = (raw['action'] ?? '').toString();
+      final tab = (raw['tab'] ?? '').toString();
+      switch (action) {
+        case 'navigate_tab':
+          const tabIndexMap = {
+            'home': 0,
+            'assistant': 1,
+            'smart_home': 2,
+            'pc_control': 3,
+            'memory': 4,
+            'settings': 5,
+          };
+          final idx = tabIndexMap[tab];
+          if (idx != null) {
+            ref.read(selectedTabProvider.notifier).setTab(idx);
+          }
+          break;
+        case 'refresh_status':
+          await ref.read(homeStatusProvider.notifier).refresh(silent: true);
+          await ref.read(pcControlProvider.notifier).refresh(silent: true);
+          break;
+        case 'mute_mic':
+          final voiceState = ref.read(continuousVoiceProvider);
+          if (voiceState.isListening) {
+            await ref.read(continuousVoiceProvider.notifier).toggleMic();
+          }
+          break;
+        case 'low_ram_on':
+          await ref
+              .read(settingsProvider.notifier)
+              .updatePerformanceFlags(lowRamMode: true);
+          break;
+        case 'low_ram_off':
+          await ref
+              .read(settingsProvider.notifier)
+              .updatePerformanceFlags(lowRamMode: false);
+          break;
+      }
+    }
   }
 }
