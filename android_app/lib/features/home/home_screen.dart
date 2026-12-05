@@ -8,6 +8,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/database/local_database.dart';
 import '../../core/network/connectivity_service.dart';
 import '../../core/theme/jarvis_theme.dart';
+import '../../core/voice/voice_service.dart';
 import '../../core/widgets/jarvis_widgets.dart';
 import '../settings/settings_provider.dart';
 import 'home_status_provider.dart';
@@ -24,6 +25,7 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settingsAsync = ref.watch(settingsProvider);
     final statusAsync = ref.watch(homeStatusProvider);
+    final voiceState = ref.watch(continuousVoiceProvider);
     final lowRamMode = settingsAsync.value?.lowRamMode ?? true;
     final pcName = settingsAsync.value?.pcName ?? 'Dell OptiPlex 3080';
 
@@ -37,7 +39,14 @@ class HomeScreen extends ConsumerWidget {
             lowRamMode: lowRamMode,
             onRefresh: () => ref.read(homeStatusProvider.notifier).refresh(),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          _ContinuousMicCard(
+            voiceState: voiceState,
+            lowRamMode: lowRamMode,
+            onToggle: () =>
+                ref.read(continuousVoiceProvider.notifier).toggleMic(),
+          ),
+          const SizedBox(height: 12),
           statusAsync.when(
             loading: () => const JarvisCard(
               padding: EdgeInsets.all(24),
@@ -76,28 +85,25 @@ class HomeScreen extends ConsumerWidget {
                   _OfflineBanner(networkLabel: dashboard.networkLabel),
                   const SizedBox(height: 12),
                 ],
+                _WeatherAndAiLimitRow(
+                  weather: dashboard.weather,
+                  aiUsage: dashboard.aiUsage,
+                  isOnline: dashboard.isNetworkOnline,
+                ),
+                const SizedBox(height: 12),
                 _StatusGrid(
                   dashboard: dashboard,
                   pcName: pcName,
                   lowRamMode: lowRamMode,
                   onNavigateTab: onNavigateTab,
                 ),
-                const SizedBox(height: 16),
-                _VoiceQuickAction(
-                  lowRamMode: lowRamMode,
-                  onPressed: () async {
-                    final db = ref.read(localDatabaseProvider);
-                    await db.addActivityLog(
-                      source: 'Voice',
-                      action: 'Push-to-Talk triggered',
-                      status: 'PHASE 3',
-                      detail: 'Navigating to Assistant module',
-                    );
-                    await ref.read(homeStatusProvider.notifier).refresh();
-                    onNavigateTab(1);
-                  },
+                const SizedBox(height: 12),
+                _PcNotificationsCard(
+                  notifications: dashboard.pcNotifications,
+                  pcName: pcName,
+                  onOpenPc: () => onNavigateTab(3),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 _RecentActivityCard(
                   logs: dashboard.recentLogs,
                   onOpenSettings: () => onNavigateTab(5),
@@ -220,6 +226,322 @@ class _LiveClockWidgetState extends State<_LiveClockWidget> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ContinuousMicCard extends StatelessWidget {
+  const _ContinuousMicCard({
+    required this.voiceState,
+    required this.lowRamMode,
+    required this.onToggle,
+  });
+
+  final ContinuousVoiceState voiceState;
+  final bool lowRamMode;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = voiceState.isListening;
+    final color = active ? JarvisColors.online : JarvisColors.warning;
+
+    return JarvisCard(
+      enableGlow: active && !lowRamMode,
+      borderColor: color.withValues(alpha: 0.55),
+      onTap: onToggle,
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: color.withValues(alpha: 0.16),
+              border: Border.all(color: color),
+            ),
+            child: Icon(
+              active ? Icons.mic : Icons.mic_off,
+              color: color,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  active ? 'MIC AKTIF (HANDS-FREE)' : 'MIC DIJEDA',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                    color: color,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  voiceState.lastHeard.isNotEmpty
+                      ? '"${voiceState.lastHeard}"'
+                      : voiceState.statusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: JarvisColors.textPrimary,
+                  ),
+                ),
+                const Text(
+                  'Bilang "jangan mendengar dulu" untuk jeda mic',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: JarvisColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Icon(
+            active ? Icons.pause_circle_outline : Icons.play_circle_outline,
+            color: color,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WeatherAndAiLimitRow extends StatelessWidget {
+  const _WeatherAndAiLimitRow({
+    required this.weather,
+    required this.aiUsage,
+    required this.isOnline,
+  });
+
+  final WeatherInfo? weather;
+  final AiUsageInfo? aiUsage;
+  final bool isOnline;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: JarvisCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.wb_sunny_outlined,
+                        color: JarvisColors.cyan, size: 18),
+                    SizedBox(width: 6),
+                    Text(
+                      'CUACA',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.9,
+                        color: JarvisColors.cyan,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (weather == null)
+                  Text(
+                    isOnline ? 'Memuat / tidak tersedia' : 'Offline',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: JarvisColors.textSecondary,
+                    ),
+                  )
+                else ...[
+                  Text(
+                    '${weather!.temperatureC.toStringAsFixed(1)}°C',
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: JarvisColors.textPrimary,
+                    ),
+                  ),
+                  Text(
+                    '${weather!.city} • ${weather!.condition}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: JarvisColors.textSecondary,
+                    ),
+                  ),
+                  Text(
+                    'RH ${weather!.humidity}% • ${weather!.windKmh.toStringAsFixed(0)} km/j',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: JarvisColors.textMuted,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: JarvisCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.speed, color: JarvisColors.cyan, size: 18),
+                    SizedBox(width: 6),
+                    Text(
+                      'LIMIT AI',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.9,
+                        color: JarvisColors.cyan,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (aiUsage == null)
+                  const Text(
+                    'Backend offline / belum diset',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: JarvisColors.textSecondary,
+                    ),
+                  )
+                else ...[
+                  Text(
+                    '${aiUsage!.requestsToday} req/hari',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: JarvisColors.textPrimary,
+                    ),
+                  ),
+                  Text(
+                    '${aiUsage!.requestsLastMinute}/mnt • ${aiUsage!.lastStatus}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: aiUsage!.lastStatus.contains('429')
+                          ? JarvisColors.offline
+                          : JarvisColors.online,
+                    ),
+                  ),
+                  Text(
+                    aiUsage!.model,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: JarvisColors.textMuted,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PcNotificationsCard extends StatelessWidget {
+  const _PcNotificationsCard({
+    required this.notifications,
+    required this.pcName,
+    required this.onOpenPc,
+  });
+
+  final List<PcNotificationItem> notifications;
+  final String pcName;
+  final VoidCallback onOpenPc;
+
+  @override
+  Widget build(BuildContext context) {
+    return JarvisCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'NOTIFIKASI PC ($pcName)',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.0,
+                  color: JarvisColors.cyan,
+                ),
+              ),
+              TextButton(
+                onPressed: onOpenPc,
+                child: const Text('Buka PC'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (notifications.isEmpty)
+            const Text(
+              'Belum ada notifikasi dari PC Agent (PC belum terhubung atau belum dikonfigurasi).',
+              style: TextStyle(fontSize: 12, color: JarvisColors.textSecondary),
+            )
+          else
+            ...notifications.map((n) {
+              final color = switch (n.level) {
+                'error' => JarvisColors.offline,
+                'warning' => JarvisColors.warning,
+                _ => JarvisColors.online,
+              };
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.notifications_active_outlined,
+                        color: color, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            n.title,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: JarvisColors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            n.message,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: JarvisColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
     );
   }
 }
@@ -380,64 +702,6 @@ class _StatusItem {
   final IconData icon;
   final ConnectionHealth health;
   final VoidCallback onTap;
-}
-
-class _VoiceQuickAction extends StatelessWidget {
-  const _VoiceQuickAction({
-    required this.lowRamMode,
-    required this.onPressed,
-  });
-
-  final bool lowRamMode;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return JarvisCard(
-      enableGlow: !lowRamMode,
-      borderColor: JarvisColors.cyan.withValues(alpha: 0.4),
-      onTap: onPressed,
-      child: Row(
-        children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: JarvisColors.cyan.withValues(alpha: 0.16),
-              border: Border.all(color: JarvisColors.cyan),
-            ),
-            child: const Icon(Icons.mic_none, color: JarvisColors.cyan),
-          ),
-          const SizedBox(width: 14),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Voice Assistant (Push-to-Talk)',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: JarvisColors.textPrimary,
-                  ),
-                ),
-                SizedBox(height: 2),
-                Text(
-                  'Push-to-Talk (Male 20s • Bahasa Indonesia)',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: JarvisColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Icon(Icons.chevron_right, color: JarvisColors.cyan),
-        ],
-      ),
-    );
-  }
 }
 
 class _RecentActivityCard extends StatelessWidget {

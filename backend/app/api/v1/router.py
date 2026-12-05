@@ -38,18 +38,31 @@ class PCPowerPayload(BaseModel):
 
 
 @router.get("/health")
-async def health(settings: Settings = Depends(get_settings)) -> dict[str, Any]:
+async def health(
+    settings: Settings = Depends(get_settings),
+    db: BackendDatabase = Depends(get_db),
+) -> dict[str, Any]:
     ha = HomeAssistantClient(settings)
     ha_status = await ha.check_health() if ha.is_configured else {"status": "unconfigured"}
+    ai_usage = db.get_ai_usage_summary(settings.ai_provider, settings.ai_model)
     return {
         "status": "online",
         "app": "DIAN Backend",
         "ai_provider": settings.ai_provider,
         "ai_model": settings.ai_model,
         "ai_configured": bool(settings.ai_api_key or settings.ai_provider == "ollama"),
+        "ai_usage": ai_usage,
         "home_assistant": ha_status["status"],
         "pc_configured": bool(settings.pc_mac or settings.pc_agent_url),
     }
+
+
+@router.get("/ai/usage", dependencies=[Depends(verify_api_token)])
+async def ai_usage(
+    settings: Settings = Depends(get_settings),
+    db: BackendDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    return db.get_ai_usage_summary(settings.ai_provider, settings.ai_model)
 
 
 @router.get("/chat/conversations", dependencies=[Depends(verify_api_token)])
@@ -191,6 +204,11 @@ async def call_home_service(
 @router.get("/pc/status", dependencies=[Depends(verify_api_token)])
 async def pc_status(settings: Settings = Depends(get_settings)) -> dict[str, Any]:
     return await PCManager(settings).get_status()
+
+
+@router.get("/pc/notifications", dependencies=[Depends(verify_api_token)])
+async def pc_notifications(settings: Settings = Depends(get_settings)) -> list[dict[str, Any]]:
+    return await PCManager(settings).get_notifications()
 
 
 @router.post("/pc/wol", dependencies=[Depends(verify_api_token)])

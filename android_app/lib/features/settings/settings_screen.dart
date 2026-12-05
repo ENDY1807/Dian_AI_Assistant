@@ -25,6 +25,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _pcIpCtrl = TextEditingController();
   final _pcMacCtrl = TextEditingController();
   final _pcTokenCtrl = TextEditingController();
+  final _weatherCityCtrl = TextEditingController();
 
   bool _hydrated = false;
   bool _isSaving = false;
@@ -39,6 +40,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _pcIpCtrl.dispose();
     _pcMacCtrl.dispose();
     _pcTokenCtrl.dispose();
+    _weatherCityCtrl.dispose();
     super.dispose();
   }
 
@@ -49,6 +51,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _pcNameCtrl.text = s.pcName;
     _pcIpCtrl.text = s.pcIp;
     _pcMacCtrl.text = s.pcMac;
+    _weatherCityCtrl.text = s.weatherCity;
     _hydrated = true;
   }
 
@@ -79,6 +82,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _backendTokenCtrl.clear();
       _haTokenCtrl.clear();
       _pcTokenCtrl.clear();
+      await ref.read(settingsProvider.notifier).updateVoiceSettings(
+            weatherCity: _weatherCityCtrl.text,
+          );
       await ref.read(homeStatusProvider.notifier).refresh();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -305,6 +311,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 6),
+                    TextFormField(
+                      controller: _weatherCityCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Kota Cuaca (Open-Meteo)',
+                        hintText: 'Jakarta',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Low-RAM Mode'),
@@ -412,6 +426,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       onChanged: (v) => ref
                           .read(settingsProvider.notifier)
                           .updateVoiceSettings(voiceVolume: v),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Always-On Mic (Hands-Free)'),
+                      subtitle: const Text(
+                          'Mic terus mendengar; bilang "jangan mendengar dulu" untuk jeda'),
+                      value: settings.alwaysListen,
+                      onChanged: (v) => ref
+                          .read(settingsProvider.notifier)
+                          .updateVoiceSettings(alwaysListen: v),
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,

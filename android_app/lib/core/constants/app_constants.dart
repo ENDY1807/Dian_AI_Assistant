@@ -41,6 +41,8 @@ Identitas kamu adalah DIAN. Pertahankan konsistensi nama, kepribadian, dan gaya 
   static const String keyVoicePitch = 'voice_pitch';
   static const String keyVoiceVolume = 'voice_volume';
   static const String keyWakeWordEnabled = 'wake_word_enabled';
+  static const String keyAlwaysListen = 'always_listen';
+  static const String keyWeatherCity = 'weather_city';
 
   // SecureStorage keys (sensitive credentials - NEVER stored in SQLite or Memory)
   static const String secureBackendToken = 'dian_backend_token';

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/theme/jarvis_theme.dart';
+import '../core/voice/voice_service.dart';
 import '../features/assistant/assistant_screen.dart';
 import '../features/home/home_screen.dart';
 import '../features/memory/memory_screen.dart';
@@ -9,15 +11,23 @@ import '../features/settings/settings_screen.dart';
 import '../features/smart_home/smart_home_screen.dart';
 
 /// Responsive 6-tab shell supporting phones (NavigationBar) and wider screens (NavigationRail).
-class JarvisShell extends StatefulWidget {
+class JarvisShell extends ConsumerStatefulWidget {
   const JarvisShell({super.key});
 
   @override
-  State<JarvisShell> createState() => _JarvisShellState();
+  ConsumerState<JarvisShell> createState() => _JarvisShellState();
 }
 
-class _JarvisShellState extends State<JarvisShell> {
+class _JarvisShellState extends ConsumerState<JarvisShell> {
   int _selectedIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(continuousVoiceProvider.notifier).startIfEnabled();
+    });
+  }
 
   void _goToTab(int index) {
     if (index == _selectedIndex) return;

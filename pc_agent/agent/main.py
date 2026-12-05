@@ -81,6 +81,52 @@ def metrics() -> dict[str, Any]:
     }
 
 
+@app.get("/notifications", dependencies=[Depends(verify_token)])
+def notifications() -> list[dict[str, Any]]:
+    alerts: list[dict[str, Any]] = []
+    cpu = psutil.cpu_percent(interval=0.1)
+    vm = psutil.virtual_memory()
+    disk = psutil.disk_usage("C:\\" if platform.system() == "Windows" else "/")
+
+    if cpu >= 85:
+        alerts.append(
+            {
+                "id": "high-cpu",
+                "level": "warning",
+                "title": "CPU Tinggi",
+                "message": f"Penggunaan CPU mencapai {cpu:.1f}%",
+            }
+        )
+    if vm.percent >= 85:
+        alerts.append(
+            {
+                "id": "high-ram",
+                "level": "warning",
+                "title": "RAM Hampir Penuh",
+                "message": f"Penggunaan RAM mencapai {vm.percent:.1f}%",
+            }
+        )
+    if disk.percent >= 90:
+        alerts.append(
+            {
+                "id": "low-disk",
+                "level": "error",
+                "title": "Storage Hampir Penuh",
+                "message": f"Disk terpakai {disk.percent:.1f}%",
+            }
+        )
+    if not alerts:
+        alerts.append(
+            {
+                "id": "pc-healthy",
+                "level": "info",
+                "title": f"{platform.node()} Normal",
+                "message": f"CPU {cpu:.0f}% • RAM {vm.percent:.0f}% • Disk {disk.percent:.0f}%",
+            }
+        )
+    return alerts
+
+
 @app.post("/power", dependencies=[Depends(verify_token)])
 def power_action(payload: PowerRequest) -> dict[str, Any]:
     if not payload.confirmed:

@@ -61,6 +61,27 @@ class PCManager:
                 "detail": str(exc),
             }
 
+    async def get_notifications(self) -> list[dict[str, Any]]:
+        if not self.agent_url:
+            return []
+        headers = (
+            {"Authorization": f"Bearer {self.agent_token}"} if self.agent_token else {}
+        )
+        try:
+            async with httpx.AsyncClient(timeout=4.0) as client:
+                r = await client.get(f"{self.agent_url}/notifications", headers=headers)
+                r.raise_for_status()
+                return r.json()
+        except Exception as exc:
+            return [
+                {
+                    "id": "pc-offline",
+                    "level": "warning",
+                    "title": f"{self.pc_name} Offline",
+                    "message": f"PC Agent tidak dapat dihubungi ({exc})",
+                }
+            ]
+
     async def send_power_action(self, action: str, confirmed: bool) -> dict[str, Any]:
         if action not in ALLOWED_POWER_ACTIONS:
             raise ValueError(f"Aksi '{action}' tidak diizinkan.")

@@ -1,9 +1,59 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+
+import '../../core/constants/app_constants.dart';
 import '../../core/database/local_database.dart';
 import '../../core/network/connectivity_service.dart';
 import '../settings/settings_model.dart';
 import '../settings/settings_provider.dart';
+
+class WeatherInfo {
+  const WeatherInfo({
+    required this.city,
+    required this.temperatureC,
+    required this.condition,
+    required this.humidity,
+    required this.windKmh,
+  });
+
+  final String city;
+  final double temperatureC;
+  final String condition;
+  final int humidity;
+  final double windKmh;
+}
+
+class AiUsageInfo {
+  const AiUsageInfo({
+    required this.provider,
+    required this.model,
+    required this.requestsToday,
+    required this.requestsLastMinute,
+    required this.lastStatus,
+  });
+
+  final String provider;
+  final String model;
+  final int requestsToday;
+  final int requestsLastMinute;
+  final String lastStatus;
+}
+
+class PcNotificationItem {
+  const PcNotificationItem({
+    required this.id,
+    required this.level,
+    required this.title,
+    required this.message,
+  });
+
+  final String id;
+  final String level;
+  final String title;
+  final String message;
+}
 
 class SystemDashboardState {
   const SystemDashboardState({
@@ -13,6 +63,9 @@ class SystemDashboardState {
     required this.homeAssistantHealth,
     required this.pcHealth,
     required this.recentLogs,
+    this.weather,
+    this.aiUsage,
+    this.pcNotifications = const [],
     this.lastCheckedAt,
   });
 
@@ -22,6 +75,9 @@ class SystemDashboardState {
   final ConnectionHealth homeAssistantHealth;
   final ConnectionHealth pcHealth;
   final List<ActivityLogEntry> recentLogs;
+  final WeatherInfo? weather;
+  final AiUsageInfo? aiUsage;
+  final List<PcNotificationItem> pcNotifications;
   final DateTime? lastCheckedAt;
 }
 
@@ -30,7 +86,7 @@ final homeStatusProvider =
   HomeStatusNotifier.new,
 );
 
-/// Evaluates real network status, configured endpoint health, and local logs.
+/// Evaluates real network status, weather, AI usage, PC alerts, and local logs.
 class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
   @override
   Future<SystemDashboardState> build() async {
@@ -58,6 +114,9 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
         homeAssistantHealth: result.homeAssistantHealth,
         pcHealth: result.pcHealth,
         recentLogs: updatedLogs,
+        weather: result.weather,
+        aiUsage: result.aiUsage,
+        pcNotifications: result.pcNotifications,
         lastCheckedAt: result.lastCheckedAt,
       );
     });
@@ -66,6 +125,7 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
   Future<SystemDashboardState> _evaluate(JarvisSettings settings) async {
     final checker = ref.read(healthCheckerProvider);
     final db = ref.read(localDatabaseProvider);
+    final secure = ref.read(secureStorageProvider);
 
     final hasNet = settings.offlineModeForced
         ? false
@@ -77,6 +137,9 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
     ConnectionHealth aiHealth;
     ConnectionHealth haHealth;
     ConnectionHealth pcHealth;
+    WeatherInfo? weather;
+    AiUsageInfo? aiUsage;
+    List<PcNotificationItem> pcNotifications = const [];
 
     if (!hasNet) {
       aiHealth = settings.backendUrl.isEmpty
@@ -97,10 +160,32 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
         settings.homeAssistantUrl,
         healthPath: '/api/',
       );
-      // PC Agent is Phase 6; reflect configured/unconfigured honestly.
-      pcHealth = settings.pcIp.isEmpty
-          ? ConnectionHealth.unconfigured
-          : ConnectionHealth.offline;
+
+      final backendUrl =
+          settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      final backendToken =
+          (await secure.read(AppConstants.secureBackendToken)) ?? '';
+
+      if (backendUrl.isNotEmpty && aiHealth == ConnectionHealth.online) {
+        aiUsage = await _fetchAiUsage(backendUrl);
+        pcNotifications = await _fetchPcNotifications(
+          backendUrl: backendUrl,
+          backendToken: backendToken,
+          pcIp: settings.pcIp.trim(),
+          pcToken: (await secure.read(AppConstants.securePcAgentToken)) ?? '',
+        );
+        pcHealth = pcNotifications.any((n) => n.id == 'pc-offline')
+            ? ConnectionHealth.offline
+            : (settings.pcIp.isEmpty && pcNotifications.isEmpty
+                ? ConnectionHealth.unconfigured
+                : ConnectionHealth.online);
+      } else {
+        pcHealth = settings.pcIp.isEmpty
+            ? ConnectionHealth.unconfigured
+            : ConnectionHealth.offline;
+      }
+
+      weather = await _fetchWeather(settings.weatherCity);
     }
 
     final logs = await db.getRecentActivityLogs(limit: 8);
@@ -112,7 +197,124 @@ class HomeStatusNotifier extends AsyncNotifier<SystemDashboardState> {
       homeAssistantHealth: haHealth,
       pcHealth: pcHealth,
       recentLogs: logs,
+      weather: weather,
+      aiUsage: aiUsage,
+      pcNotifications: pcNotifications,
       lastCheckedAt: DateTime.now(),
     );
+  }
+
+  Future<AiUsageInfo?> _fetchAiUsage(String backendUrl) async {
+    try {
+      final resp = await http
+          .get(Uri.parse('$backendUrl/api/v1/health'))
+          .timeout(const Duration(seconds: 4));
+      if (resp.statusCode != 200) return null;
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      final usage = data['ai_usage'] as Map<String, dynamic>?;
+      if (usage == null) return null;
+      return AiUsageInfo(
+        provider: (usage['provider'] ?? '').toString(),
+        model: (usage['model'] ?? '').toString(),
+        requestsToday: (usage['requests_today'] as num?)?.toInt() ?? 0,
+        requestsLastMinute:
+            (usage['requests_last_minute'] as num?)?.toInt() ?? 0,
+        lastStatus: (usage['last_status'] ?? 'IDLE').toString(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<PcNotificationItem>> _fetchPcNotifications({
+    required String backendUrl,
+    required String backendToken,
+    required String pcIp,
+    required String pcToken,
+  }) async {
+    try {
+      if (backendUrl.isNotEmpty && backendToken.isNotEmpty) {
+        final resp = await http.get(
+          Uri.parse('$backendUrl/api/v1/pc/notifications'),
+          headers: {'Authorization': 'Bearer $backendToken'},
+        ).timeout(const Duration(seconds: 4));
+        if (resp.statusCode == 200) {
+          final list = jsonDecode(resp.body) as List<dynamic>;
+          return list.cast<Map<String, dynamic>>().map((m) {
+            return PcNotificationItem(
+              id: (m['id'] ?? '').toString(),
+              level: (m['level'] ?? 'info').toString(),
+              title: (m['title'] ?? '').toString(),
+              message: (m['message'] ?? '').toString(),
+            );
+          }).toList();
+        }
+      }
+      if (pcIp.isNotEmpty) {
+        final resp = await http.get(
+          Uri.parse('http://$pcIp:8765/notifications'),
+          headers: {if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken'},
+        ).timeout(const Duration(seconds: 4));
+        if (resp.statusCode == 200) {
+          final list = jsonDecode(resp.body) as List<dynamic>;
+          return list.cast<Map<String, dynamic>>().map((m) {
+            return PcNotificationItem(
+              id: (m['id'] ?? '').toString(),
+              level: (m['level'] ?? 'info').toString(),
+              title: (m['title'] ?? '').toString(),
+              message: (m['message'] ?? '').toString(),
+            );
+          }).toList();
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<WeatherInfo?> _fetchWeather(String city) async {
+    final queryCity = city.trim().isEmpty ? 'Jakarta' : city.trim();
+    try {
+      final geoResp = await http
+          .get(Uri.parse(
+            'https://geocoding-api.open-meteo.com/v1/search?name=${Uri.encodeComponent(queryCity)}&count=1&language=id&format=json',
+          ))
+          .timeout(const Duration(seconds: 4));
+      if (geoResp.statusCode != 200) return null;
+      final geoData = jsonDecode(geoResp.body) as Map<String, dynamic>;
+      final results = (geoData['results'] as List?) ?? [];
+      if (results.isEmpty) return null;
+      final place = results.first as Map<String, dynamic>;
+      final lat = (place['latitude'] as num).toDouble();
+      final lon = (place['longitude'] as num).toDouble();
+      final resolvedName = (place['name'] ?? queryCity).toString();
+
+      final wxResp = await http
+          .get(Uri.parse(
+            'https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m',
+          ))
+          .timeout(const Duration(seconds: 4));
+      if (wxResp.statusCode != 200) return null;
+      final wxData = jsonDecode(wxResp.body) as Map<String, dynamic>;
+      final cur = wxData['current'] as Map<String, dynamic>;
+      return WeatherInfo(
+        city: resolvedName,
+        temperatureC: (cur['temperature_2m'] as num).toDouble(),
+        condition: _describeWmoCode((cur['weather_code'] as num).toInt()),
+        humidity: (cur['relative_humidity_2m'] as num).toInt(),
+        windKmh: (cur['wind_speed_10m'] as num).toDouble(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _describeWmoCode(int code) {
+    if (code == 0) return 'Cerah';
+    if (code <= 3) return 'Berawan';
+    if (code <= 48) return 'Berkabut';
+    if (code <= 67) return 'Hujan';
+    if (code <= 77) return 'Salju';
+    if (code <= 82) return 'Hujan Deras';
+    return 'Badai Petir';
   }
 }

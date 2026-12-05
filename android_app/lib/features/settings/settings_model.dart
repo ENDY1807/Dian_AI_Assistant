@@ -14,6 +14,8 @@ class JarvisSettings {
     this.voicePitch = 0.92,
     this.voiceVolume = 1.0,
     this.wakeWordEnabled = false,
+    this.alwaysListen = true,
+    this.weatherCity = 'Jakarta',
     this.hasBackendToken = false,
     this.hasHomeAssistantToken = false,
     this.hasPcAgentToken = false,
@@ -32,6 +34,8 @@ class JarvisSettings {
   final double voicePitch;
   final double voiceVolume;
   final bool wakeWordEnabled;
+  final bool alwaysListen;
+  final String weatherCity;
 
   final bool hasBackendToken;
   final bool hasHomeAssistantToken;
@@ -51,6 +55,8 @@ class JarvisSettings {
     double? voicePitch,
     double? voiceVolume,
     bool? wakeWordEnabled,
+    bool? alwaysListen,
+    String? weatherCity,
     bool? hasBackendToken,
     bool? hasHomeAssistantToken,
     bool? hasPcAgentToken,
@@ -69,6 +75,8 @@ class JarvisSettings {
       voicePitch: voicePitch ?? this.voicePitch,
       voiceVolume: voiceVolume ?? this.voiceVolume,
       wakeWordEnabled: wakeWordEnabled ?? this.wakeWordEnabled,
+      alwaysListen: alwaysListen ?? this.alwaysListen,
+      weatherCity: weatherCity ?? this.weatherCity,
       hasBackendToken: hasBackendToken ?? this.hasBackendToken,
       hasHomeAssistantToken:
           hasHomeAssistantToken ?? this.hasHomeAssistantToken,

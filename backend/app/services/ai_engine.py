@@ -48,15 +48,25 @@ class AIEngine:
         system_prompt = self._build_system_context(user_message)
         history = self.db.get_messages(conversation_id, limit=20)
 
-        if provider == "gemini":
-            reply = await self._call_gemini(system_prompt, history, user_message)
-        elif provider == "openai":
-            reply = await self._call_openai(system_prompt, history, user_message)
-        elif provider == "ollama":
-            reply = await self._call_ollama(system_prompt, history, user_message)
-        else:
-            raise ValueError(f"Unsupported AI_PROVIDER: {provider}")
+        try:
+            if provider == "gemini":
+                reply = await self._call_gemini(system_prompt, history, user_message)
+            elif provider == "openai":
+                reply = await self._call_openai(system_prompt, history, user_message)
+            elif provider == "ollama":
+                reply = await self._call_ollama(system_prompt, history, user_message)
+            else:
+                raise ValueError(f"Unsupported AI_PROVIDER: {provider}")
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            status_label = "RATE_LIMITED_429" if code == 429 else f"HTTP_{code}"
+            self.db.record_ai_usage(provider, self.settings.ai_model, status_label)
+            raise
+        except Exception:
+            self.db.record_ai_usage(provider, self.settings.ai_model, "ERROR")
+            raise
 
+        self.db.record_ai_usage(provider, self.settings.ai_model, "OK")
         return {"reply": reply, "provider": provider, "model": self.settings.ai_model}
 
     async def _call_gemini(

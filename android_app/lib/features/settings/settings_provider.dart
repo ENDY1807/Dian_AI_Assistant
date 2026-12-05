@@ -62,6 +62,9 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
           double.tryParse(map[AppConstants.keyVoiceVolume] ?? '') ?? 1.0,
       wakeWordEnabled:
           (map[AppConstants.keyWakeWordEnabled] ?? 'false') == 'true',
+      alwaysListen:
+          (map[AppConstants.keyAlwaysListen] ?? 'true') == 'true',
+      weatherCity: map[AppConstants.keyWeatherCity] ?? 'Jakarta',
       hasBackendToken: hasBackendToken,
       hasHomeAssistantToken: hasHaToken,
       hasPcAgentToken: hasPcToken,
@@ -162,6 +165,8 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
     double? voicePitch,
     double? voiceVolume,
     bool? wakeWordEnabled,
+    bool? alwaysListen,
+    String? weatherCity,
   }) async {
     final db = ref.read(localDatabaseProvider);
     if (voiceLocale != null) {
@@ -179,6 +184,13 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
     if (wakeWordEnabled != null) {
       await db.setSetting(
           AppConstants.keyWakeWordEnabled, wakeWordEnabled.toString());
+    }
+    if (alwaysListen != null) {
+      await db.setSetting(
+          AppConstants.keyAlwaysListen, alwaysListen.toString());
+    }
+    if (weatherCity != null && weatherCity.trim().isNotEmpty) {
+      await db.setSetting(AppConstants.keyWeatherCity, weatherCity.trim());
     }
     state = AsyncData(await _loadSettings());
   }

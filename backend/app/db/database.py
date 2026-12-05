@@ -69,6 +69,13 @@ class BackendDatabase:
                     detail TEXT DEFAULT '',
                     created_at INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS ai_usage_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
                 """
             )
 
@@ -97,6 +104,39 @@ class BackendDatabase:
                 (limit,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def record_ai_usage(self, provider: str, model: str, status: str) -> None:
+        now = int(time.time() * 1000)
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO ai_usage_logs (provider, model, status, created_at) VALUES (?, ?, ?, ?)",
+                (provider, model, status, now),
+            )
+
+    def get_ai_usage_summary(self, provider: str, model: str) -> dict[str, Any]:
+        now_ms = int(time.time() * 1000)
+        one_min_ago = now_ms - 60_000
+        # Start of current UTC day
+        day_start_ms = (now_ms // 86_400_000) * 86_400_000
+        with self._conn() as conn:
+            req_min = conn.execute(
+                "SELECT COUNT(*) AS c FROM ai_usage_logs WHERE created_at >= ?",
+                (one_min_ago,),
+            ).fetchone()["c"]
+            req_day = conn.execute(
+                "SELECT COUNT(*) AS c FROM ai_usage_logs WHERE created_at >= ?",
+                (day_start_ms,),
+            ).fetchone()["c"]
+            last = conn.execute(
+                "SELECT status, created_at FROM ai_usage_logs ORDER BY created_at DESC LIMIT 1"
+            ).fetchone()
+        return {
+            "provider": provider,
+            "model": model,
+            "requests_last_minute": req_min,
+            "requests_today": req_day,
+            "last_status": last["status"] if last else "IDLE",
+        }
 
     # Conversations & Messages
     def create_conversation(self, title: str = "Percakapan Baru") -> dict[str, Any]:

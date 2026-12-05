@@ -6,6 +6,7 @@ import 'package:jarvis_app/app.dart';
 import 'package:jarvis_app/core/database/local_database.dart';
 import 'package:jarvis_app/core/network/connectivity_service.dart';
 import 'package:jarvis_app/core/security/secure_storage_service.dart';
+import 'package:jarvis_app/core/voice/voice_service.dart';
 import 'package:jarvis_app/features/settings/settings_provider.dart';
 
 class _InMemorySecureStore implements SecureKeyStore {
@@ -119,10 +120,21 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.text('DIAN AI'), findsOneWidget);
+    expect(find.text('CUACA'), findsOneWidget);
+    expect(find.text('LIMIT AI'), findsOneWidget);
     expect(find.text('AI Engine'), findsOneWidget);
     expect(find.text('Home Assistant'), findsOneWidget);
     expect(find.text('Dell OptiPlex 3080'), findsOneWidget);
-    expect(find.text('Voice Assistant (Push-to-Talk)'), findsOneWidget);
+    expect(find.text('NOTIFIKASI PC (Dell OptiPlex 3080)'), findsOneWidget);
+
+    expect(
+      ContinuousVoiceNotifier.isMuteCommand('Dian jangan mendengar dulu ya'),
+      isTrue,
+    );
+    expect(
+      ContinuousVoiceNotifier.isMuteCommand('Dian nyalain lampu kamar'),
+      isFalse,
+    );
 
     // Unconfigured services honestly show NOT SET.
     expect(find.text('NOT SET'), findsWidgets);
@@ -147,7 +159,7 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('SYSTEM SETTINGS'), findsOneWidget);
-    await tester.drag(find.byType(ListView).last, const Offset(0, -1200));
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1400));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Save Configuration'), findsOneWidget);
   });
