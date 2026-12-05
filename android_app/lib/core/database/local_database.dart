@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
@@ -122,6 +123,11 @@ class LocalDatabase {
   LocalDatabase({Database? database}) : _db = database;
 
   Database? _db;
+  final Map<String, String> _webSettings = {};
+  final List<ActivityLogEntry> _webLogs = [];
+  final Map<String, ConversationRecord> _webConvs = {};
+  final Map<String, List<ChatMessageRecord>> _webMsgs = {};
+  final Map<String, MemoryRecord> _webMemories = {};
 
   /// Opens (or returns) the SQLite database. Accepts an explicit [dbPath] for testing.
   Future<Database> open({String? dbPath}) async {
@@ -197,6 +203,10 @@ class LocalDatabase {
   }
 
   Future<void> setSetting(String key, String value) async {
+    if (kIsWeb) {
+      _webSettings[key] = value;
+      return;
+    }
     final db = await open();
     await db.insert(
       'app_settings',
@@ -210,6 +220,7 @@ class LocalDatabase {
   }
 
   Future<String?> getSetting(String key) async {
+    if (kIsWeb) return _webSettings[key];
     final db = await open();
     final rows = await db.query(
       'app_settings',
@@ -223,6 +234,7 @@ class LocalDatabase {
   }
 
   Future<Map<String, String>> getAllSettings() async {
+    if (kIsWeb) return Map.of(_webSettings);
     final db = await open();
     final rows = await db.query('app_settings');
     return {
@@ -236,6 +248,23 @@ class LocalDatabase {
     required String status,
     String? detail,
   }) async {
+    if (kIsWeb) {
+      _webLogs.insert(
+        0,
+        ActivityLogEntry(
+          id: _webLogs.length + 1,
+          source: source,
+          action: action,
+          status: status,
+          detail: detail,
+          createdAt: DateTime.now(),
+        ),
+      );
+      if (_webLogs.length > AppConstants.maxLocalActivityLogs) {
+        _webLogs.removeRange(AppConstants.maxLocalActivityLogs, _webLogs.length);
+      }
+      return;
+    }
     final db = await open();
     await db.insert('activity_logs', {
       'source': source,
@@ -257,6 +286,7 @@ class LocalDatabase {
   }
 
   Future<List<ActivityLogEntry>> getRecentActivityLogs({int limit = 10}) async {
+    if (kIsWeb) return _webLogs.take(limit).toList();
     final db = await open();
     final rows = await db.query(
       'activity_logs',
@@ -267,12 +297,20 @@ class LocalDatabase {
   }
 
   Future<void> clearActivityLogs() async {
+    if (kIsWeb) {
+      _webLogs.clear();
+      return;
+    }
     final db = await open();
     await db.delete('activity_logs');
   }
 
   // --- Conversations & Messages (Phase 2) ---
   Future<void> upsertConversation(ConversationRecord conv) async {
+    if (kIsWeb) {
+      _webConvs[conv.id] = conv;
+      return;
+    }
     final db = await open();
     await db.insert(
       'conversations',
@@ -288,6 +326,13 @@ class LocalDatabase {
   }
 
   Future<List<ConversationRecord>> getConversations({String query = ''}) async {
+    if (kIsWeb) {
+      final list = _webConvs.values.where((c) =>
+          query.trim().isEmpty ||
+          c.title.toLowerCase().contains(query.trim().toLowerCase())).toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      return list;
+    }
     final db = await open();
     final rows = query.trim().isEmpty
         ? await db.query('conversations', orderBy: 'updated_at DESC')
@@ -301,6 +346,11 @@ class LocalDatabase {
   }
 
   Future<void> deleteConversation(String conversationId) async {
+    if (kIsWeb) {
+      _webConvs.remove(conversationId);
+      _webMsgs.remove(conversationId);
+      return;
+    }
     final db = await open();
     await db.delete('messages',
         where: 'conversation_id = ?', whereArgs: [conversationId]);
@@ -309,6 +359,10 @@ class LocalDatabase {
   }
 
   Future<void> insertMessage(ChatMessageRecord msg) async {
+    if (kIsWeb) {
+      _webMsgs.putIfAbsent(msg.conversationId, () => []).add(msg);
+      return;
+    }
     final db = await open();
     await db.insert(
       'messages',
@@ -330,6 +384,7 @@ class LocalDatabase {
   }
 
   Future<List<ChatMessageRecord>> getMessages(String conversationId) async {
+    if (kIsWeb) return List.of(_webMsgs[conversationId] ?? const []);
     final db = await open();
     final rows = await db.query(
       'messages',
@@ -363,6 +418,10 @@ class LocalDatabase {
 
   Future<void> upsertMemory(MemoryRecord mem) async {
     assertNotSensitive(mem.title, mem.content);
+    if (kIsWeb) {
+      _webMemories[mem.id] = mem;
+      return;
+    }
     final db = await open();
     await db.insert(
       'memories',
@@ -384,6 +443,18 @@ class LocalDatabase {
     String category = '',
     String query = '',
   }) async {
+    if (kIsWeb) {
+      return _webMemories.values.where((m) {
+        final matchCat = category.trim().isEmpty || m.category == category.trim();
+        final q = query.trim().toLowerCase();
+        final matchQ = q.isEmpty ||
+            m.title.toLowerCase().contains(q) ||
+            m.content.toLowerCase().contains(q) ||
+            m.tags.toLowerCase().contains(q);
+        return matchCat && matchQ;
+      }).toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    }
     final db = await open();
     final clauses = <String>[];
     final args = <Object?>[];
@@ -408,6 +479,10 @@ class LocalDatabase {
   }
 
   Future<void> deleteMemory(String id) async {
+    if (kIsWeb) {
+      _webMemories.remove(id);
+      return;
+    }
     final db = await open();
     await db.delete('memories', where: 'id = ?', whereArgs: [id]);
   }

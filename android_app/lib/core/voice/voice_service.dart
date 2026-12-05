@@ -106,7 +106,9 @@ class ContinuousVoiceNotifier extends Notifier<ContinuousVoiceState> {
     final settings = await ref.read(settingsProvider.future);
 
     try {
-      final ok = await voice.initStt(onStatus: _handleSttStatus);
+      final ok = await voice
+          .initStt(onStatus: _handleSttStatus)
+          .timeout(const Duration(seconds: 4), onTimeout: () => false);
       if (!ok) {
         state = state.copyWith(
           isListening: false,

@@ -80,6 +80,11 @@ class _FakeLocalDatabase extends LocalDatabase {
   Future<void> clearActivityLogs() async => _logs.clear();
 }
 
+class _FakeVoiceService extends VoiceService {
+  @override
+  Future<bool> initStt({void Function(String status)? onStatus}) async => false;
+}
+
 class _FakeHealthChecker extends SystemHealthChecker {
   @override
   Future<bool> hasNetworkConnection() async => true;
@@ -111,6 +116,7 @@ void main() {
           localDatabaseProvider.overrideWithValue(_FakeLocalDatabase()),
           secureStorageProvider.overrideWithValue(_InMemorySecureStore()),
           healthCheckerProvider.overrideWithValue(_FakeHealthChecker()),
+          voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
         ],
         child: const JarvisApp(),
       ),
