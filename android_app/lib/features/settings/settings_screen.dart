@@ -337,6 +337,95 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ],
                 ),
               ),
+              const SizedBox(height: 14),
+              JarvisCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Voice Assistant (DIAN • Young Adult Male)',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: JarvisColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      initialValue: settings.voiceLocale,
+                      decoration: const InputDecoration(
+                        labelText: 'Primary Language',
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                            value: 'id-ID', child: Text('Bahasa Indonesia (id-ID)')),
+                        DropdownMenuItem(
+                            value: 'en-US', child: Text('English (en-US)')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          ref
+                              .read(settingsProvider.notifier)
+                              .updateVoiceSettings(voiceLocale: v);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Speaking Speed: ${settings.voiceRate.toStringAsFixed(2)}',
+                      style: const TextStyle(
+                          fontSize: 12, color: JarvisColors.textSecondary),
+                    ),
+                    Slider(
+                      value: settings.voiceRate,
+                      min: 0.30,
+                      max: 0.75,
+                      divisions: 9,
+                      onChanged: (v) => ref
+                          .read(settingsProvider.notifier)
+                          .updateVoiceSettings(voiceRate: v),
+                    ),
+                    Text(
+                      'Voice Pitch (Male 20s): ${settings.voicePitch.toStringAsFixed(2)}',
+                      style: const TextStyle(
+                          fontSize: 12, color: JarvisColors.textSecondary),
+                    ),
+                    Slider(
+                      value: settings.voicePitch,
+                      min: 0.75,
+                      max: 1.15,
+                      divisions: 8,
+                      onChanged: (v) => ref
+                          .read(settingsProvider.notifier)
+                          .updateVoiceSettings(voicePitch: v),
+                    ),
+                    Text(
+                      'Volume: ${(settings.voiceVolume * 100).round()}%',
+                      style: const TextStyle(
+                          fontSize: 12, color: JarvisColors.textSecondary),
+                    ),
+                    Slider(
+                      value: settings.voiceVolume,
+                      min: 0.1,
+                      max: 1.0,
+                      divisions: 9,
+                      onChanged: (v) => ref
+                          .read(settingsProvider.notifier)
+                          .updateVoiceSettings(voiceVolume: v),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Wake Word "Hey Dian" (Lanjutan)'),
+                      subtitle: const Text(
+                          'Matikan untuk hemat baterai & RAM di Redmi 9A'),
+                      value: settings.wakeWordEnabled,
+                      onChanged: (v) => ref
+                          .read(settingsProvider.notifier)
+                          .updateVoiceSettings(wakeWordEnabled: v),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 18),
               FilledButton.icon(
                 onPressed: _isSaving ? null : _save,

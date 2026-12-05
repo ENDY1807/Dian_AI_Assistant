@@ -33,6 +33,90 @@ class ActivityLogEntry {
   }
 }
 
+/// Persisted conversation metadata for Phase 2 AI Assistant.
+class ConversationRecord {
+  const ConversationRecord({
+    required this.id,
+    required this.title,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String title;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  factory ConversationRecord.fromMap(Map<String, Object?> map) {
+    return ConversationRecord(
+      id: map['id'] as String,
+      title: map['title'] as String,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(map['created_at'] as int),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(map['updated_at'] as int),
+    );
+  }
+}
+
+/// Persisted chat message.
+class ChatMessageRecord {
+  const ChatMessageRecord({
+    required this.id,
+    required this.conversationId,
+    required this.role,
+    required this.content,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String conversationId;
+  final String role;
+  final String content;
+  final DateTime createdAt;
+
+  factory ChatMessageRecord.fromMap(Map<String, Object?> map) {
+    return ChatMessageRecord(
+      id: map['id'] as String,
+      conversationId: map['conversation_id'] as String,
+      role: map['role'] as String,
+      content: map['content'] as String,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(map['created_at'] as int),
+    );
+  }
+}
+
+/// Persisted Personal Memory entry for Phase 4.
+class MemoryRecord {
+  const MemoryRecord({
+    required this.id,
+    required this.category,
+    required this.title,
+    required this.content,
+    this.tags = '',
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String category;
+  final String title;
+  final String content;
+  final String tags;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  factory MemoryRecord.fromMap(Map<String, Object?> map) {
+    return MemoryRecord(
+      id: map['id'] as String,
+      category: map['category'] as String,
+      title: map['title'] as String,
+      content: map['content'] as String,
+      tags: (map['tags'] as String?) ?? '',
+      createdAt: DateTime.fromMillisecondsSinceEpoch(map['created_at'] as int),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(map['updated_at'] as int),
+    );
+  }
+}
+
 /// Lightweight SQLite database for offline-first settings, logs, and future modules.
 class LocalDatabase {
   LocalDatabase({Database? database}) : _db = database;
@@ -185,6 +269,147 @@ class LocalDatabase {
   Future<void> clearActivityLogs() async {
     final db = await open();
     await db.delete('activity_logs');
+  }
+
+  // --- Conversations & Messages (Phase 2) ---
+  Future<void> upsertConversation(ConversationRecord conv) async {
+    final db = await open();
+    await db.insert(
+      'conversations',
+      {
+        'id': conv.id,
+        'title': conv.title,
+        'created_at': conv.createdAt.millisecondsSinceEpoch,
+        'updated_at': conv.updatedAt.millisecondsSinceEpoch,
+        'is_synced': 0,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<ConversationRecord>> getConversations({String query = ''}) async {
+    final db = await open();
+    final rows = query.trim().isEmpty
+        ? await db.query('conversations', orderBy: 'updated_at DESC')
+        : await db.query(
+            'conversations',
+            where: 'title LIKE ?',
+            whereArgs: ['%${query.trim()}%'],
+            orderBy: 'updated_at DESC',
+          );
+    return rows.map(ConversationRecord.fromMap).toList();
+  }
+
+  Future<void> deleteConversation(String conversationId) async {
+    final db = await open();
+    await db.delete('messages',
+        where: 'conversation_id = ?', whereArgs: [conversationId]);
+    await db.delete('conversations',
+        where: 'id = ?', whereArgs: [conversationId]);
+  }
+
+  Future<void> insertMessage(ChatMessageRecord msg) async {
+    final db = await open();
+    await db.insert(
+      'messages',
+      {
+        'id': msg.id,
+        'conversation_id': msg.conversationId,
+        'role': msg.role,
+        'content': msg.content,
+        'created_at': msg.createdAt.millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await db.update(
+      'conversations',
+      {'updated_at': msg.createdAt.millisecondsSinceEpoch},
+      where: 'id = ?',
+      whereArgs: [msg.conversationId],
+    );
+  }
+
+  Future<List<ChatMessageRecord>> getMessages(String conversationId) async {
+    final db = await open();
+    final rows = await db.query(
+      'messages',
+      where: 'conversation_id = ?',
+      whereArgs: [conversationId],
+      orderBy: 'created_at ASC',
+    );
+    return rows.map(ChatMessageRecord.fromMap).toList();
+  }
+
+  // --- Personal Memory System (Phase 4) ---
+  static const List<String> _sensitiveKeywords = [
+    'password',
+    'api_key',
+    'apikey',
+    'secret',
+    'token',
+    'private_key',
+  ];
+
+  static void assertNotSensitive(String title, String content) {
+    final combined = '$title $content'.toLowerCase();
+    for (final kw in _sensitiveKeywords) {
+      if (combined.contains(kw)) {
+        throw ArgumentError(
+          'Jangan menyimpan password, API key, atau token autentikasi di Memori.',
+        );
+      }
+    }
+  }
+
+  Future<void> upsertMemory(MemoryRecord mem) async {
+    assertNotSensitive(mem.title, mem.content);
+    final db = await open();
+    await db.insert(
+      'memories',
+      {
+        'id': mem.id,
+        'category': mem.category,
+        'title': mem.title,
+        'content': mem.content,
+        'tags': mem.tags,
+        'created_at': mem.createdAt.millisecondsSinceEpoch,
+        'updated_at': mem.updatedAt.millisecondsSinceEpoch,
+        'is_synced': 0,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<MemoryRecord>> getMemories({
+    String category = '',
+    String query = '',
+  }) async {
+    final db = await open();
+    final clauses = <String>[];
+    final args = <Object?>[];
+
+    if (category.trim().isNotEmpty) {
+      clauses.add('category = ?');
+      args.add(category.trim());
+    }
+    if (query.trim().isNotEmpty) {
+      final like = '%${query.trim()}%';
+      clauses.add('(title LIKE ? OR content LIKE ? OR tags LIKE ?)');
+      args.addAll([like, like, like]);
+    }
+
+    final rows = await db.query(
+      'memories',
+      where: clauses.isEmpty ? null : clauses.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'updated_at DESC',
+    );
+    return rows.map(MemoryRecord.fromMap).toList();
+  }
+
+  Future<void> deleteMemory(String id) async {
+    final db = await open();
+    await db.delete('memories', where: 'id = ?', whereArgs: [id]);
   }
 
   Future<void> close() async {

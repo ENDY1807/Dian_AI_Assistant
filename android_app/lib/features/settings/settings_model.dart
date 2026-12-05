@@ -9,6 +9,11 @@ class JarvisSettings {
     this.lowRamMode = true,
     this.reduceAnimations = false,
     this.offlineModeForced = false,
+    this.voiceLocale = 'id-ID',
+    this.voiceRate = 0.48,
+    this.voicePitch = 0.92,
+    this.voiceVolume = 1.0,
+    this.wakeWordEnabled = false,
     this.hasBackendToken = false,
     this.hasHomeAssistantToken = false,
     this.hasPcAgentToken = false,
@@ -22,6 +27,11 @@ class JarvisSettings {
   final bool lowRamMode;
   final bool reduceAnimations;
   final bool offlineModeForced;
+  final String voiceLocale;
+  final double voiceRate;
+  final double voicePitch;
+  final double voiceVolume;
+  final bool wakeWordEnabled;
 
   final bool hasBackendToken;
   final bool hasHomeAssistantToken;
@@ -36,6 +46,11 @@ class JarvisSettings {
     bool? lowRamMode,
     bool? reduceAnimations,
     bool? offlineModeForced,
+    String? voiceLocale,
+    double? voiceRate,
+    double? voicePitch,
+    double? voiceVolume,
+    bool? wakeWordEnabled,
     bool? hasBackendToken,
     bool? hasHomeAssistantToken,
     bool? hasPcAgentToken,
@@ -49,6 +64,11 @@ class JarvisSettings {
       lowRamMode: lowRamMode ?? this.lowRamMode,
       reduceAnimations: reduceAnimations ?? this.reduceAnimations,
       offlineModeForced: offlineModeForced ?? this.offlineModeForced,
+      voiceLocale: voiceLocale ?? this.voiceLocale,
+      voiceRate: voiceRate ?? this.voiceRate,
+      voicePitch: voicePitch ?? this.voicePitch,
+      voiceVolume: voiceVolume ?? this.voiceVolume,
+      wakeWordEnabled: wakeWordEnabled ?? this.wakeWordEnabled,
       hasBackendToken: hasBackendToken ?? this.hasBackendToken,
       hasHomeAssistantToken:
           hasHomeAssistantToken ?? this.hasHomeAssistantToken,

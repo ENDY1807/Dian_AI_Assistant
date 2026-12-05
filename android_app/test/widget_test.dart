@@ -65,6 +65,17 @@ class _FakeLocalDatabase extends LocalDatabase {
   }
 
   @override
+  Future<List<ConversationRecord>> getConversations({String query = ''}) async =>
+      [];
+
+  @override
+  Future<List<MemoryRecord>> getMemories({
+    String category = '',
+    String query = '',
+  }) async =>
+      [];
+
+  @override
   Future<void> clearActivityLogs() async => _logs.clear();
 }
 
@@ -136,7 +147,7 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('SYSTEM SETTINGS'), findsOneWidget);
-    await tester.drag(find.byType(ListView).last, const Offset(0, -600));
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1200));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Save Configuration'), findsOneWidget);
   });

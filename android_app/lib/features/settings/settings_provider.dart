@@ -53,6 +53,15 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
           (map[AppConstants.keyReduceAnimations] ?? 'false') == 'true',
       offlineModeForced:
           (map[AppConstants.keyOfflineModeForced] ?? 'false') == 'true',
+      voiceLocale: map[AppConstants.keyVoiceLocale] ?? 'id-ID',
+      voiceRate:
+          double.tryParse(map[AppConstants.keyVoiceRate] ?? '') ?? 0.48,
+      voicePitch:
+          double.tryParse(map[AppConstants.keyVoicePitch] ?? '') ?? 0.92,
+      voiceVolume:
+          double.tryParse(map[AppConstants.keyVoiceVolume] ?? '') ?? 1.0,
+      wakeWordEnabled:
+          (map[AppConstants.keyWakeWordEnabled] ?? 'false') == 'true',
       hasBackendToken: hasBackendToken,
       hasHomeAssistantToken: hasHaToken,
       hasPcAgentToken: hasPcToken,
@@ -145,5 +154,32 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
   Future<void> clearActivityLogs() async {
     final db = ref.read(localDatabaseProvider);
     await db.clearActivityLogs();
+  }
+
+  Future<void> updateVoiceSettings({
+    String? voiceLocale,
+    double? voiceRate,
+    double? voicePitch,
+    double? voiceVolume,
+    bool? wakeWordEnabled,
+  }) async {
+    final db = ref.read(localDatabaseProvider);
+    if (voiceLocale != null) {
+      await db.setSetting(AppConstants.keyVoiceLocale, voiceLocale);
+    }
+    if (voiceRate != null) {
+      await db.setSetting(AppConstants.keyVoiceRate, voiceRate.toStringAsFixed(2));
+    }
+    if (voicePitch != null) {
+      await db.setSetting(AppConstants.keyVoicePitch, voicePitch.toStringAsFixed(2));
+    }
+    if (voiceVolume != null) {
+      await db.setSetting(AppConstants.keyVoiceVolume, voiceVolume.toStringAsFixed(2));
+    }
+    if (wakeWordEnabled != null) {
+      await db.setSetting(
+          AppConstants.keyWakeWordEnabled, wakeWordEnabled.toString());
+    }
+    state = AsyncData(await _loadSettings());
   }
 }

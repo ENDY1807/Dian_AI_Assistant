@@ -46,4 +46,64 @@ void main() {
     final afterClear = await db.getRecentActivityLogs();
     expect(afterClear, isEmpty);
   });
+
+  test('manages conversations and messages offline', () async {
+    final now = DateTime.now();
+    await db.upsertConversation(
+      ConversationRecord(
+        id: 'c1',
+        title: 'Cek PC',
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await db.insertMessage(
+      ChatMessageRecord(
+        id: 'm1',
+        conversationId: 'c1',
+        role: 'user',
+        content: 'Dian, PC gw nyala nggak?',
+        createdAt: now,
+      ),
+    );
+
+    final convs = await db.getConversations(query: 'Cek');
+    expect(convs.length, 1);
+    final msgs = await db.getMessages('c1');
+    expect(msgs.length, 1);
+    expect(msgs.first.content, 'Dian, PC gw nyala nggak?');
+
+    await db.deleteConversation('c1');
+    expect(await db.getConversations(), isEmpty);
+  });
+
+  test('stores memories and rejects sensitive credentials', () async {
+    final now = DateTime.now();
+    await db.upsertMemory(
+      MemoryRecord(
+        id: 'mem1',
+        category: 'Preferences',
+        title: 'Bahasa utama',
+        content: 'Gunakan Bahasa Indonesia santai',
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    final list = await db.getMemories(category: 'Preferences');
+    expect(list.length, 1);
+
+    expect(
+      () => db.upsertMemory(
+        MemoryRecord(
+          id: 'mem2',
+          category: 'Notes',
+          title: 'My WiFi password',
+          content: '12345678',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      ),
+      throwsArgumentError,
+    );
+  });
 }

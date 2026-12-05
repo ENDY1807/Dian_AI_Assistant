@@ -1,0 +1,261 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+
+import '../../core/constants/app_constants.dart';
+import '../settings/settings_provider.dart';
+
+class PcStatusState {
+  const PcStatusState({
+    this.pcName = 'Dell OptiPlex 3080',
+    this.online = false,
+    this.configured = false,
+    this.cpuPercent,
+    this.ramPercent,
+    this.ramUsedGb,
+    this.ramTotalGb,
+    this.diskPercent,
+    this.diskFreeGb,
+    this.uptimeSeconds,
+    this.temperatures = const {},
+    this.serversData,
+    this.statusMessage,
+  });
+
+  final String pcName;
+  final bool online;
+  final bool configured;
+  final double? cpuPercent;
+  final double? ramPercent;
+  final double? ramUsedGb;
+  final double? ramTotalGb;
+  final double? diskPercent;
+  final double? diskFreeGb;
+  final int? uptimeSeconds;
+  final Map<String, dynamic> temperatures;
+  final Map<String, dynamic>? serversData;
+  final String? statusMessage;
+}
+
+final pcControlProvider =
+    AsyncNotifierProvider<PcControlNotifier, PcStatusState>(
+  PcControlNotifier.new,
+);
+
+/// Manages Wake-on-LAN, Windows 11 PC Agent telemetry/power, and Server Monitoring.
+class PcControlNotifier extends AsyncNotifier<PcStatusState> {
+  @override
+  Future<PcStatusState> build() async => _fetchAll();
+
+  Future<void> refresh() async {
+    state = const AsyncLoading();
+    state = AsyncData(await _fetchAll());
+  }
+
+  Future<PcStatusState> _fetchAll() async {
+    final settings = await ref.read(settingsProvider.future);
+    final secure = ref.read(secureStorageProvider);
+    final pcIp = settings.pcIp.trim();
+    final pcMac = settings.pcMac.trim();
+    final backendUrl =
+        settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+
+    if (settings.offlineModeForced) {
+      return PcStatusState(
+        pcName: settings.pcName,
+        configured: pcIp.isNotEmpty || pcMac.isNotEmpty,
+        statusMessage: 'Offline Mode aktif.',
+      );
+    }
+
+    if (pcIp.isEmpty && pcMac.isEmpty && backendUrl.isEmpty) {
+      return PcStatusState(pcName: settings.pcName, configured: false);
+    }
+
+    Map<String, dynamic>? pcData;
+    Map<String, dynamic>? serversData;
+    String? msg;
+
+    if (backendUrl.isNotEmpty) {
+      final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
+      final headers = {
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+      };
+      try {
+        final r = await http
+            .get(Uri.parse('$backendUrl/api/v1/pc/status'), headers: headers)
+            .timeout(const Duration(seconds: 5));
+        if (r.statusCode == 200) {
+          pcData = jsonDecode(r.body) as Map<String, dynamic>;
+        }
+      } catch (e) {
+        msg = 'Backend PC status unreachable: $e';
+      }
+
+      try {
+        final sr = await http
+            .get(Uri.parse('$backendUrl/api/v1/servers'), headers: headers)
+            .timeout(const Duration(seconds: 6));
+        if (sr.statusCode == 200) {
+          serversData = jsonDecode(sr.body) as Map<String, dynamic>;
+        }
+      } catch (_) {}
+    } else if (pcIp.isNotEmpty) {
+      // Direct LAN probe to PC Agent (port 8765)
+      final pcToken =
+          (await secure.read(AppConstants.securePcAgentToken)) ?? '';
+      try {
+        final r = await http.get(
+          Uri.parse('http://$pcIp:8765/metrics'),
+          headers: {
+            if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken',
+          },
+        ).timeout(const Duration(seconds: 4));
+        if (r.statusCode == 200) {
+          pcData = jsonDecode(r.body) as Map<String, dynamic>;
+          pcData['online'] = true;
+        } else {
+          msg = 'PC Agent HTTP ${r.statusCode}';
+        }
+      } catch (e) {
+        msg = 'PC Offline / Agent unreachable ($e)';
+      }
+    }
+
+    return PcStatusState(
+      pcName: settings.pcName,
+      configured: true,
+      online: (pcData?['online'] as bool?) ?? false,
+      cpuPercent: (pcData?['cpu_percent'] as num?)?.toDouble(),
+      ramPercent: (pcData?['ram_percent'] as num?)?.toDouble(),
+      ramUsedGb: (pcData?['ram_used_gb'] as num?)?.toDouble(),
+      ramTotalGb: (pcData?['ram_total_gb'] as num?)?.toDouble(),
+      diskPercent: (pcData?['disk_percent'] as num?)?.toDouble(),
+      diskFreeGb: (pcData?['disk_free_gb'] as num?)?.toDouble(),
+      uptimeSeconds: pcData?['uptime_seconds'] as int?,
+      temperatures:
+          (pcData?['temperatures'] as Map<String, dynamic>?) ?? const {},
+      serversData: serversData,
+      statusMessage: msg ?? (pcData?['detail'] as String?),
+    );
+  }
+
+  /// Sends Magic Packet and then verifies network status (never assumes PC is ON).
+  Future<String> sendWakeOnLan() async {
+    final settings = await ref.read(settingsProvider.future);
+    final mac = settings.pcMac.trim();
+    if (mac.isEmpty) {
+      throw StateError('PC MAC Address belum dikonfigurasi di Settings.');
+    }
+
+    final db = ref.read(localDatabaseProvider);
+    final secure = ref.read(secureStorageProvider);
+    final backendUrl =
+        settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+
+    if (backendUrl.isNotEmpty) {
+      final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
+      final resp = await http
+          .post(
+            Uri.parse('$backendUrl/api/v1/pc/wol'),
+            headers: {if (token.isNotEmpty) 'Authorization': 'Bearer $token'},
+          )
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode >= 400) {
+        throw Exception('WoL failed: HTTP ${resp.statusCode}');
+      }
+      final body = jsonDecode(resp.body) as Map<String, dynamic>;
+      final verified = (body['verified_online'] as bool?) ?? false;
+      await db.addActivityLog(
+        source: 'PC Control',
+        action: 'Sent WoL Magic Packet',
+        status: verified ? 'VERIFIED ON' : 'SENT (UNVERIFIED)',
+        detail: mac,
+      );
+      await refresh();
+      return verified
+          ? 'Magic Packet terkirim dan PC terverifikasi ONLINE.'
+          : 'Magic Packet terkirim ke $mac. Menunggu verifikasi PC online di jaringan.';
+    }
+
+    // Local LAN UDP Magic Packet fallback
+    final cleanMac = mac.replaceAll(RegExp(r'[:-]'), '');
+    if (cleanMac.length != 12) {
+      throw FormatException('Format MAC Address tidak valid: $mac');
+    }
+    final macBytes = [
+      for (var i = 0; i < 12; i += 2)
+        int.parse(cleanMac.substring(i, i + 2), radix: 16),
+    ];
+    final packet = <int>[
+      ...List.filled(6, 0xFF),
+      for (var i = 0; i < 16; i++) ...macBytes,
+    ];
+    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    socket.broadcastEnabled = true;
+    socket.send(packet, InternetAddress('255.255.255.255'), 9);
+    socket.close();
+
+    await db.addActivityLog(
+      source: 'PC Control',
+      action: 'Sent LAN WoL Magic Packet',
+      status: 'SENT',
+      detail: mac,
+    );
+    await refresh();
+    return 'Magic Packet LAN terkirim ke $mac. Refresh untuk verifikasi status PC.';
+  }
+
+  Future<void> sendPowerAction(String action) async {
+    final settings = await ref.read(settingsProvider.future);
+    final secure = ref.read(secureStorageProvider);
+    final db = ref.read(localDatabaseProvider);
+    final backendUrl =
+        settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+
+    if (backendUrl.isNotEmpty) {
+      final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
+      final resp = await http
+          .post(
+            Uri.parse('$backendUrl/api/v1/pc/power'),
+            headers: {
+              'Content-Type': 'application/json',
+              if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({'action': action, 'confirmed': true}),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode >= 400) {
+        throw Exception('HTTP ${resp.statusCode}: ${resp.body}');
+      }
+    } else if (settings.pcIp.trim().isNotEmpty) {
+      final pcToken =
+          (await secure.read(AppConstants.securePcAgentToken)) ?? '';
+      final resp = await http
+          .post(
+            Uri.parse('http://${settings.pcIp.trim()}:8765/power'),
+            headers: {
+              'Content-Type': 'application/json',
+              if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken',
+            },
+            body: jsonEncode({'action': action, 'confirmed': true}),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode >= 400) {
+        throw Exception('HTTP ${resp.statusCode}: ${resp.body}');
+      }
+    } else {
+      throw StateError('Backend atau IP PC belum dikonfigurasi.');
+    }
+
+    await db.addActivityLog(
+      source: 'PC Control',
+      action: 'Power action: $action',
+      status: 'CONFIRMED',
+      detail: settings.pcName,
+    );
+    await refresh();
+  }
+}

@@ -123,7 +123,7 @@ class StatusBadge extends StatelessWidget {
   }
 }
 
-/// Minimalist geometric JARVIS arc emblem.
+/// Minimalist geometric DIAN AI emblem backed by generated asset logo.
 class JarvisLogo extends StatelessWidget {
   const JarvisLogo({super.key, this.size = 40, this.showGlow = true});
 
@@ -138,7 +138,7 @@ class JarvisLogo extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: JarvisColors.surface,
-        border: Border.all(color: JarvisColors.cyan, width: 2),
+        border: Border.all(color: JarvisColors.cyan, width: 1.5),
         boxShadow: showGlow
             ? [
                 BoxShadow(
@@ -148,14 +148,20 @@ class JarvisLogo extends StatelessWidget {
               ]
             : null,
       ),
-      child: Center(
-        child: Container(
-          width: size * 0.45,
-          height: size * 0.45,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: JarvisColors.electricBlue, width: 2),
-            color: JarvisColors.cyan.withValues(alpha: 0.2),
+      child: ClipOval(
+        child: Image.asset(
+          'assets/images/dian_logo.png',
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => Center(
+            child: Container(
+              width: size * 0.45,
+              height: size * 0.45,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: JarvisColors.electricBlue, width: 2),
+                color: JarvisColors.cyan.withValues(alpha: 0.2),
+              ),
+            ),
           ),
         ),
       ),

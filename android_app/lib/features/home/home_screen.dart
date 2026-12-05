@@ -424,7 +424,7 @@ class _VoiceQuickAction extends StatelessWidget {
                 ),
                 SizedBox(height: 2),
                 Text(
-                  'Push-to-Talk (Male 20s • ID) • "Hey Dian" in Phase 3',
+                  'Push-to-Talk (Male 20s • Bahasa Indonesia)',
                   style: TextStyle(
                     fontSize: 12,
                     color: JarvisColors.textSecondary,

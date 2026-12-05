@@ -1,0 +1,101 @@
+import platform
+import secrets
+import subprocess
+import time
+from typing import Any
+
+import psutil
+from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class AgentSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    pc_agent_host: str = "0.0.0.0"
+    pc_agent_port: int = 8765
+    pc_agent_token: str = ""
+
+
+settings = AgentSettings()
+bearer = HTTPBearer(auto_error=False)
+
+app = FastAPI(title="DIAN PC Agent", version="1.0.0")
+
+
+def verify_token(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> None:
+    expected = settings.pc_agent_token.strip()
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="PC_AGENT_TOKEN not configured.",
+        )
+    if credentials is None or not secrets.compare_digest(credentials.credentials, expected):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+
+
+class PowerRequest(BaseModel):
+    action: str
+    confirmed: bool = False
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "online", "host": platform.node(), "os": platform.system()}
+
+
+@app.get("/metrics", dependencies=[Depends(verify_token)])
+def metrics() -> dict[str, Any]:
+    vm = psutil.virtual_memory()
+    disk = psutil.disk_usage("C:\\" if platform.system() == "Windows" else "/")
+    boot_ts = psutil.boot_time()
+    uptime_seconds = max(0, int(time.time() - boot_ts))
+    net = psutil.net_io_counters()
+
+    temps: dict[str, float] = {}
+    if hasattr(psutil, "sensors_temperatures"):
+        try:
+            raw_temps = psutil.sensors_temperatures() or {}
+            for name, entries in raw_temps.items():
+                if entries:
+                    temps[name] = entries[0].current
+        except Exception:
+            pass
+
+    return {
+        "hostname": platform.node(),
+        "os": f"{platform.system()} {platform.release()}",
+        "cpu_percent": psutil.cpu_percent(interval=0.2),
+        "ram_percent": vm.percent,
+        "ram_used_gb": round(vm.used / (1024**3), 2),
+        "ram_total_gb": round(vm.total / (1024**3), 2),
+        "disk_percent": disk.percent,
+        "disk_free_gb": round(disk.free / (1024**3), 2),
+        "disk_total_gb": round(disk.total / (1024**3), 2),
+        "uptime_seconds": uptime_seconds,
+        "bytes_sent_mb": round(net.bytes_sent / (1024**2), 2),
+        "bytes_recv_mb": round(net.bytes_recv / (1024**2), 2),
+        "temperatures": temps,
+    }
+
+
+@app.post("/power", dependencies=[Depends(verify_token)])
+def power_action(payload: PowerRequest) -> dict[str, Any]:
+    if not payload.confirmed:
+        raise HTTPException(status_code=400, detail="Explicit confirmation required.")
+    action = payload.action.strip().lower()
+    if action not in {"shutdown", "restart", "sleep"}:
+        raise HTTPException(status_code=400, detail="Action not allowed.")
+    if platform.system() != "Windows":
+        raise HTTPException(status_code=501, detail="Power actions only supported on Windows.")
+
+    if action == "shutdown":
+        subprocess.Popen(["shutdown", "/s", "/t", "5"])
+    elif action == "restart":
+        subprocess.Popen(["shutdown", "/r", "/t", "5"])
+    elif action == "sleep":
+        subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+
+    return {"status": "scheduled", "action": action}
