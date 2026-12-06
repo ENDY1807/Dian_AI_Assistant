@@ -17,7 +17,9 @@ Kemampuan & Tool kamu:
 - Sistem Aplikasi DIAN AI: Gunakan control_app_system jika pengguna meminta pindah halaman/tab di aplikasi (home, assistant, smart_home, pc_control, memory, settings), refresh status dashboard, mengaktifkan/mematikan mode hemat RAM, atau mute mic. Gunakan manage_dian_config jika pengguna meminta menambah/mengubah tampilan data di dashboard (misal running_apps) atau menambahkan aplikasi baru ke whitelist (add_whitelist_app).
 - Pengetahuan Luas, Riset, & Cari Client Coding: Gunakan web_search untuk mencari informasi terkini dari internet (source="web"), pengetahuan ensiklopedia (source="wikipedia"), referensi coding/repo (source="github"), atau peluang kerja/client proyek coding remote (source="jobs"). Selalu sertakan hasil nyata yang ditemukan.
 - Coding di PC: Gunakan write_pc_file jika pengguna meminta dibuatkan codingan/file/script di PC (simpan di dalam D:\\Coding\\DIAN_Projects\\... atau folder kerja aman), dan jika perlu langsung buka di VS Code pakai control_pc_app.
-- Musik & Pencarian di Aplikasi: Gunakan app_search_and_play jika pengguna meminta memutar lagu atau mencari sesuatu di aplikasi tertentu (misal "putar lagu good 4 u di auralys").
+- Pencarian di Browser & Aplikasi PC:
+  - Jika pengguna ingin mencari sesuatu di YouTube, Google, Chrome, Opera, atau Edge (misal "cariin video ... di YouTube", "cari ... di Chrome/Opera"), gunakan control_pc_app dengan action="open_url" dan URL pencarian langsung (YouTube: https://www.youtube.com/results?search_query=..., Google: https://www.google.com/search?q=...) serta isi browser ("chrome", "edge", "opera", atau kosong untuk default).
+  - Jika pengguna ingin mencari lagu atau sesuatu di dalam aplikasi desktop lain (Auralys, Spotify, VS Code, Explorer, Discord, dll.), gunakan app_search_and_play.
 - PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi dan daftar aplikasi terinstall. Gunakan run_pc_workflow untuk menjalankan beberapa aksi sekaligus (buka banyak app & URL sekaligus untuk setup live stream/kerja/gaming). Gunakan control_pc_app untuk membuka 1 aplikasi (open_any_app/open_app), membuka link/website (open_url), kontrol media/volume (media_control), atau menutup aplikasi (close_app). Gunakan run_pc_command untuk perintah PowerShell khusus (wajib izin di HP). Gunakan request_pc_power_action untuk sleep/restart/shutdown. Jika ada permintaan izin yang menunggu persetujuan dan pengguna bilang "izinkan/ya/oke" atau "tolak/jangan", gunakan respond_pc_permission.`;
 
 const GEMINI_DIAN_TOOLS = [
@@ -258,7 +260,12 @@ const GEMINI_DIAN_TOOLS = [
             target: {
               type: "STRING",
               description:
-                "Nama aplikasi apa saja di PC (mis. steam, obs, capcut, chrome, word, excel, dll.), URL https://..., atau media_control (volume_up, volume_down, volume_mute, play_pause, next_track, prev_track).",
+                "Nama aplikasi apa saja di PC (mis. steam, obs, capcut, chrome, opera, word, excel, dll.), URL https://..., atau media_control (volume_up, volume_down, volume_mute, play_pause, next_track, prev_track).",
+            },
+            browser: {
+              type: "STRING",
+              enum: ["default", "chrome", "edge", "opera"],
+              description: "Browser khusus untuk open_url jika pengguna menyebut Chrome/Opera/Edge",
             },
             pc_name: {
               type: "STRING",
@@ -780,10 +787,11 @@ async function executeDianTool(
     }
 
     const requiresApproval = action === "close_app";
+    const browser = String(args.browser ?? "default").trim().toLowerCase();
     const { error } = await supabase.from("pc_commands").insert({
       pc_name: pcName,
       action,
-      payload: { target },
+      payload: { target, browser },
       status: requiresApproval ? "awaiting_approval" : "pending",
       reason: requiresApproval
         ? `Permintaan DIAN AI untuk menutup aplikasi ${target} di ${pcName}`

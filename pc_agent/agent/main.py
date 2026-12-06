@@ -36,6 +36,7 @@ bearer = HTTPBearer(auto_error=False)
 ALLOWED_APPS: dict[str, list[str]] = {
     "chrome": ["cmd", "/c", "start", "", "chrome"],
     "edge": ["cmd", "/c", "start", "", "msedge"],
+    "opera": ["cmd", "/c", "start", "", "opera"],
     "notepad": ["notepad.exe"],
     "calc": ["calc.exe"],
     "calculator": ["calc.exe"],
@@ -51,6 +52,7 @@ ALLOWED_APPS: dict[str, list[str]] = {
 ALLOWED_CLOSE_PROCS: dict[str, str] = {
     "chrome": "chrome.exe",
     "edge": "msedge.exe",
+    "opera": "opera.exe",
     "notepad": "notepad.exe",
     "calc": "CalculatorApp.exe",
     "calculator": "CalculatorApp.exe",
@@ -180,6 +182,14 @@ def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
     elif action == "open_url":
         if not (key.startswith("http://") or key.startswith("https://")):
             raise ValueError("URL must start with http:// or https://")
+        browser = str(payload.get("browser", "default")).strip().lower()
+        browser_exe = {"chrome": "chrome", "edge": "msedge", "opera": "opera"}.get(browser)
+        if browser_exe:
+            try:
+                subprocess.Popen(["cmd", "/c", "start", "", browser_exe, target], shell=False)
+                return
+            except Exception:
+                pass
         webbrowser.open(target)
     elif action == "close_app":
         proc = ALLOWED_CLOSE_PROCS.get(key)
