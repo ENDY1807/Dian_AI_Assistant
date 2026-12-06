@@ -205,6 +205,65 @@ def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
             user32.keybd_event(vk, 0, 0x0002, 0)
 
 
+def _type_unicode_text(text: str) -> None:
+    user32 = ctypes.windll.user32
+    for ch in text:
+        vk = user32.VkKeyScanW(ord(ch))
+        if vk == -1:
+            continue
+        shift = (vk & 0x0100) != 0
+        key_code = vk & 0xFF
+        if shift:
+            user32.keybd_event(0x10, 0, 0, 0)
+        user32.keybd_event(key_code, 0, 0, 0)
+        user32.keybd_event(key_code, 0, 0x0002, 0)
+        if shift:
+            user32.keybd_event(0x10, 0, 0x0002, 0)
+        time.sleep(0.01)
+
+
+def _press_combo(ctrl: bool, vk_key: int) -> None:
+    user32 = ctypes.windll.user32
+    if ctrl:
+        user32.keybd_event(0x11, 0, 0, 0)  # VK_CONTROL
+    user32.keybd_event(vk_key, 0, 0, 0)
+    user32.keybd_event(vk_key, 0, 0x0002, 0)
+    if ctrl:
+        user32.keybd_event(0x11, 0, 0x0002, 0)
+
+
+def _execute_search_and_play(payload: dict[str, Any]) -> None:
+    if platform.system() != "Windows":
+        return
+    app_name = str(payload.get("app_name", "")).strip()
+    query = str(payload.get("query", "")).strip()
+    shortcut = str(payload.get("shortcut", "ctrl+f")).lower()
+    if not app_name or not query:
+        return
+    _execute_windows_app_action("open_any_app", {"target": app_name})
+    time.sleep(2.2)
+    # Ctrl+F (0x46) or Ctrl+K (0x4B) to focus in-app search bar
+    vk_letter = 0x4B if "k" in shortcut else 0x46
+    _press_combo(True, vk_letter)
+    time.sleep(0.35)
+    _type_unicode_text(query)
+    time.sleep(0.3)
+    _press_combo(False, 0x0D)  # Enter
+
+
+def _execute_write_pc_file(payload: dict[str, Any]) -> None:
+    rel = str(payload.get("relative_path", "")).strip().lstrip("/\\")
+    content = str(payload.get("content", ""))
+    if not rel or ".." in rel:
+        raise ValueError("Invalid relative path")
+    base_dir = Path(r"D:\Coding\DIAN_Projects").resolve()
+    target = (base_dir / rel).resolve()
+    if base_dir not in target.parents and target != base_dir:
+        raise ValueError("Path escapes workspace")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+
+
 def _execute_approved_command(payload: dict[str, Any]) -> None:
     if platform.system() != "Windows":
         return
@@ -264,6 +323,18 @@ async def _supabase_heartbeat_loop() -> None:
                         }:
                             try:
                                 _execute_windows_app_action(act, cmd_payload)
+                            except Exception:
+                                pass
+                        elif act == "app_search_and_play":
+                            try:
+                                await asyncio.to_thread(
+                                    _execute_search_and_play, cmd_payload
+                                )
+                            except Exception:
+                                pass
+                        elif act == "write_pc_file":
+                            try:
+                                _execute_write_pc_file(cmd_payload)
                             except Exception:
                                 pass
                         elif act == "run_pc_command":

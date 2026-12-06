@@ -15,6 +15,9 @@ Kemampuan & Tool kamu:
 - Percakapan & Konteks: Selalu baca riwayat percakapan sebelumnya dengan teliti. Jika pengguna menjawab singkat seperti "jalankan", "oke", "ya", "lanjut", atau "buka aja", hubungkan langsung dengan topik atau rencana yang baru saja dibahas di pesan sebelumnya—jangan pernah bingung atau bertanya ulang kalau konteksnya sudah jelas.
 - Setup & Workflow Otomatis (gaya JARVIS): Jika pengguna meminta setup sesuatu (contoh: "tolong setup live stream gw", "siapin setup coding", "siapin buat main game"), langsung bertindak proaktif: cek aplikasi yang terinstall di PC via get_pc_status (lihat installed_apps), lalu gunakan run_pc_workflow untuk langsung membuka semua aplikasi dan URL yang relevan sekaligus (misal untuk live stream: buka OBS Studio / Streamlabs jika ada, buka YouTube Studio / TikTok / Twitch di browser, atau aplikasi pendukung lain, serta simpan jadwal/pengingat ke save_memory jika pengguna menyebut jam tertentu).
 - Sistem Aplikasi DIAN AI: Gunakan control_app_system jika pengguna meminta pindah halaman/tab di aplikasi (home, assistant, smart_home, pc_control, memory, settings), refresh status dashboard, mengaktifkan/mematikan mode hemat RAM, atau mute mic. Gunakan manage_dian_config jika pengguna meminta menambah/mengubah tampilan data di dashboard (misal running_apps) atau menambahkan aplikasi baru ke whitelist (add_whitelist_app).
+- Pengetahuan Luas, Riset, & Cari Client Coding: Gunakan web_search untuk mencari informasi terkini dari internet (source="web"), pengetahuan ensiklopedia (source="wikipedia"), referensi coding/repo (source="github"), atau peluang kerja/client proyek coding remote (source="jobs"). Selalu sertakan hasil nyata yang ditemukan.
+- Coding di PC: Gunakan write_pc_file jika pengguna meminta dibuatkan codingan/file/script di PC (simpan di dalam D:\\Coding\\DIAN_Projects\\... atau folder kerja aman), dan jika perlu langsung buka di VS Code pakai control_pc_app.
+- Musik & Pencarian di Aplikasi: Gunakan app_search_and_play jika pengguna meminta memutar lagu atau mencari sesuatu di aplikasi tertentu (misal "putar lagu good 4 u di auralys").
 - PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi dan daftar aplikasi terinstall. Gunakan run_pc_workflow untuk menjalankan beberapa aksi sekaligus (buka banyak app & URL sekaligus untuk setup live stream/kerja/gaming). Gunakan control_pc_app untuk membuka 1 aplikasi (open_any_app/open_app), membuka link/website (open_url), kontrol media/volume (media_control), atau menutup aplikasi (close_app). Gunakan run_pc_command untuk perintah PowerShell khusus (wajib izin di HP). Gunakan request_pc_power_action untuk sleep/restart/shutdown. Jika ada permintaan izin yang menunggu persetujuan dan pengguna bilang "izinkan/ya/oke" atau "tolak/jangan", gunakan respond_pc_permission.`;
 
 const GEMINI_DIAN_TOOLS = [
@@ -133,6 +136,70 @@ const GEMINI_DIAN_TOOLS = [
             },
           },
           required: ["query"],
+        },
+      },
+      {
+        name: "web_search",
+        description:
+          "Cari informasi terbaru dari berbagai sumber publik: web (DuckDuckGo), wikipedia (pengetahuan), github (kode/repo), atau jobs (peluang client/kerja coding remote).",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            query: {
+              type: "STRING",
+              description: "Kata kunci pencarian",
+            },
+            source: {
+              type: "STRING",
+              enum: ["web", "wikipedia", "github", "jobs"],
+              description: "Sumber pencarian yang paling relevan",
+            },
+          },
+          required: ["query"],
+        },
+      },
+      {
+        name: "app_search_and_play",
+        description:
+          "Buka aplikasi (mis. auralys, spotify), fokuskan kotak pencarian, ketik judul lagu/kata kunci, dan tekan Enter untuk memutar.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            app_name: {
+              type: "STRING",
+              description: "Nama aplikasi, mis. auralys atau spotify",
+            },
+            query: {
+              type: "STRING",
+              description: "Judul lagu atau kata kunci yang dicari",
+            },
+            shortcut: {
+              type: "STRING",
+              enum: ["ctrl+k", "ctrl+f"],
+              description: "Shortcut pencarian di aplikasi, default ctrl+f",
+            },
+          },
+          required: ["app_name", "query"],
+        },
+      },
+      {
+        name: "write_pc_file",
+        description:
+          "Buat atau tulis file codingan / script langsung di folder kerja PC (D:\\Coding\\DIAN_Projects\\...).",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            relative_path: {
+              type: "STRING",
+              description:
+                "Path relatif di dalam D:\\Coding\\DIAN_Projects, mis. landing_page/index.html atau bot.py",
+            },
+            content: {
+              type: "STRING",
+              description: "Isi kode lengkap yang akan ditulis ke file",
+            },
+          },
+          required: ["relative_path", "content"],
         },
       },
       {
@@ -397,6 +464,90 @@ async function executeDianTool(
     return { count: (data ?? []).length, memories: data ?? [] };
   }
 
+  if (name === "web_search") {
+    const query = String(args.query ?? "").trim();
+    const source = String(args.source ?? "web").trim().toLowerCase();
+    if (!query) return { ok: false, detail: "Query pencarian kosong." };
+
+    try {
+      if (source === "wikipedia") {
+        const resp = await fetch(
+          `https://id.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=5`,
+        );
+        const data = await resp.json();
+        const items = (data?.query?.search ?? []).map(
+          (s: Record<string, unknown>) => ({
+            title: s.title,
+            snippet: String(s.snippet ?? "").replace(/<[^>]+>/g, ""),
+            url: `https://id.wikipedia.org/wiki/${encodeURIComponent(String(s.title ?? ""))}`,
+          }),
+        );
+        return { ok: true, source, results: items };
+      }
+
+      if (source === "github") {
+        const resp = await fetch(
+          `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&per_page=5`,
+          { headers: { "User-Agent": "DIAN-AI-Assistant" } },
+        );
+        const data = await resp.json();
+        const items = (data?.items ?? []).map(
+          (r: Record<string, unknown>) => ({
+            name: r.full_name,
+            description: r.description,
+            stars: r.stargazers_count,
+            url: r.html_url,
+          }),
+        );
+        return { ok: true, source, results: items };
+      }
+
+      if (source === "jobs") {
+        const resp = await fetch("https://remoteok.com/api", {
+          headers: { "User-Agent": "DIAN-AI-Assistant" },
+        });
+        const raw = (await resp.json()) as Array<Record<string, unknown>>;
+        const qWords = query.toLowerCase().split(/\s+/).filter(Boolean);
+        const jobs = raw
+          .slice(1)
+          .filter((j) => {
+            const hay = `${j.position ?? ""} ${j.company ?? ""} ${(j.tags as string[] | undefined)?.join(" ") ?? ""}`.toLowerCase();
+            return qWords.some((w) => hay.includes(w));
+          })
+          .slice(0, 6)
+          .map((j) => ({
+            position: j.position,
+            company: j.company,
+            tags: j.tags,
+            url: j.url,
+          }));
+        return { ok: true, source, results: jobs };
+      }
+
+      // Default: DuckDuckGo Instant Answer + HTML fallback
+      const ddg = await fetch(
+        `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`,
+      );
+      const ddgData = await ddg.json();
+      const related = (ddgData?.RelatedTopics ?? [])
+        .slice(0, 5)
+        .map((t: Record<string, unknown>) => ({
+          text: t.Text,
+          url: t.FirstURL,
+        }))
+        .filter((t: Record<string, unknown>) => t.text);
+      return {
+        ok: true,
+        source: "duckduckgo",
+        abstract: ddgData?.AbstractText ?? "",
+        abstract_url: ddgData?.AbstractURL ?? "",
+        results: related,
+      };
+    } catch (err) {
+      return { ok: false, detail: `Gagal search ${source}: ${err}` };
+    }
+  }
+
   const pcName = String(args.pc_name ?? "Dell OptiPlex 3080").trim();
   const { data: hb } = await supabase
     .from("pc_heartbeats")
@@ -499,6 +650,60 @@ async function executeDianTool(
       action,
       pc_name: pcName,
       detail: `Perintah ${action} sudah dikirim ke antrean PC Agent dan akan dijalankan dalam beberapa detik.`,
+    };
+  }
+
+  if (name === "app_search_and_play") {
+    if (!online) {
+      return {
+        ok: false,
+        online: false,
+        detail: `PC ${pcName} sedang offline / PC Agent tidak aktif.`,
+      };
+    }
+    const appName = String(args.app_name ?? "").trim();
+    const query = String(args.query ?? "").trim();
+    const shortcut = String(args.shortcut ?? "ctrl+f").trim().toLowerCase();
+    if (!appName || !query) {
+      return { ok: false, detail: "Nama aplikasi dan judul wajib diisi." };
+    }
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action: "app_search_and_play",
+      payload: { app_name: appName, query, shortcut },
+      status: "pending",
+    });
+    if (error) return { ok: false, detail: error.message };
+    return {
+      ok: true,
+      detail: `Perintah buka ${appName}, cari "${query}", dan putar sudah dikirim ke PC Agent.`,
+    };
+  }
+
+  if (name === "write_pc_file") {
+    if (!online) {
+      return {
+        ok: false,
+        online: false,
+        detail: `PC ${pcName} sedang offline / PC Agent tidak aktif.`,
+      };
+    }
+    const relPath = String(args.relative_path ?? "").trim();
+    const content = String(args.content ?? "");
+    if (!relPath || relPath.includes("..")) {
+      return { ok: false, detail: "Path file tidak valid." };
+    }
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action: "write_pc_file",
+      payload: { relative_path: relPath, content },
+      status: "pending",
+    });
+    if (error) return { ok: false, detail: error.message };
+    return {
+      ok: true,
+      path: `D:\\Coding\\DIAN_Projects\\${relPath}`,
+      detail: `File codingan ${relPath} sedang dibuat di PC.`,
     };
   }
 
