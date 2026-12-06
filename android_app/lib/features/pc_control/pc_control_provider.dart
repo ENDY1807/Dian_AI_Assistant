@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -330,4 +331,128 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
     );
     await refresh();
   }
+
+  /// Fetch latest PC screen JPEG frame (direct LAN first, then Cloud Relay).
+  Future<ScreenFrameResult> fetchScreenFrame({
+    int maxWidth = 1024,
+    int quality = 55,
+  }) async {
+    final settings = await ref.read(settingsProvider.future);
+    final secure = ref.read(secureStorageProvider);
+    final pcIp = settings.pcIp.trim();
+    final backendUrl =
+        settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+
+    if (pcIp.isNotEmpty) {
+      final pcToken =
+          (await secure.read(AppConstants.securePcAgentToken)) ?? '';
+      try {
+        final r = await http
+            .get(
+              Uri.parse(
+                  'http://$pcIp:8765/screen?max_width=$maxWidth&quality=$quality'),
+              headers: {
+                if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken',
+              },
+            )
+            .timeout(const Duration(milliseconds: 1800));
+        if (r.statusCode == 200) {
+          final data = jsonDecode(r.body) as Map<String, dynamic>;
+          final b64 = (data['screen_base64'] ?? '').toString();
+          if (b64.isNotEmpty) {
+            return ScreenFrameResult(
+              bytes: base64Decode(b64),
+              online: true,
+              viaLan: true,
+            );
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (backendUrl.isEmpty) {
+      return const ScreenFrameResult(online: false, viaLan: false);
+    }
+
+    final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
+    final uri = Uri.parse(AppConstants.backendEndpoint(backendUrl, '/pc/screen'))
+        .replace(queryParameters: {'pc_name': settings.pcName});
+    final r = await http.get(
+      uri,
+      headers: {
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+      },
+    ).timeout(const Duration(seconds: 6));
+
+    if (r.statusCode != 200) {
+      throw Exception('HTTP ${r.statusCode}');
+    }
+    final data = jsonDecode(r.body) as Map<String, dynamic>;
+    final b64 = (data['screen_base64'] ?? '').toString();
+    return ScreenFrameResult(
+      bytes: b64.isNotEmpty ? base64Decode(b64) : null,
+      online: (data['online'] as bool?) ?? false,
+      viaLan: false,
+    );
+  }
+
+  /// Send mouse/keyboard input to PC (direct LAN first, then Cloud Relay).
+  Future<bool> sendRemoteInput(
+    String action, {
+    Map<String, dynamic> payload = const {},
+  }) async {
+    final settings = await ref.read(settingsProvider.future);
+    final secure = ref.read(secureStorageProvider);
+    final pcIp = settings.pcIp.trim();
+    final backendUrl =
+        settings.backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+
+    if (pcIp.isNotEmpty) {
+      final pcToken =
+          (await secure.read(AppConstants.securePcAgentToken)) ?? '';
+      try {
+        final r = await http
+            .post(
+              Uri.parse('http://$pcIp:8765/input'),
+              headers: {
+                'Content-Type': 'application/json',
+                if (pcToken.isNotEmpty) 'Authorization': 'Bearer $pcToken',
+              },
+              body: jsonEncode({'action': action, 'payload': payload}),
+            )
+            .timeout(const Duration(milliseconds: 1500));
+        if (r.statusCode < 400) return true;
+      } catch (_) {}
+    }
+
+    if (backendUrl.isEmpty) return false;
+    final token = (await secure.read(AppConstants.secureBackendToken)) ?? '';
+    final r = await http
+        .post(
+          Uri.parse(AppConstants.backendEndpoint(backendUrl, '/pc/input')),
+          headers: {
+            'Content-Type': 'application/json',
+            if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({
+            'pc_name': settings.pcName,
+            'action': action,
+            'payload': payload,
+          }),
+        )
+        .timeout(const Duration(seconds: 5));
+    return r.statusCode < 400;
+  }
+}
+
+class ScreenFrameResult {
+  const ScreenFrameResult({
+    this.bytes,
+    required this.online,
+    required this.viaLan,
+  });
+
+  final Uint8List? bytes;
+  final bool online;
+  final bool viaLan;
 }

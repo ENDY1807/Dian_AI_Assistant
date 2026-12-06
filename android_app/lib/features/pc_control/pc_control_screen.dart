@@ -7,6 +7,7 @@ import '../../core/network/connectivity_service.dart';
 import '../../core/theme/jarvis_theme.dart';
 import '../../core/widgets/jarvis_widgets.dart';
 import 'pc_control_provider.dart';
+import 'remote_desktop_screen.dart';
 
 class PcControlScreen extends ConsumerStatefulWidget {
   const PcControlScreen({super.key, required this.onOpenSettings});
@@ -175,6 +176,114 @@ class _PcControlScreenState extends ConsumerState<PcControlScreen> {
                           health: pc.online
                               ? ConnectionHealth.online
                               : ConnectionHealth.offline,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  JarvisCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'REMOTE DESKTOP & MEDIA CONTROL',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.1,
+                            color: JarvisColors.cyan,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        FilledButton.icon(
+                          onPressed: pc.online
+                              ? () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => RemoteDesktopScreen(
+                                        pcName: pc.pcName,
+                                      ),
+                                    ),
+                                  );
+                                }
+                              : null,
+                          icon: const Icon(Icons.desktop_windows_outlined),
+                          label: const Text(
+                              'Buka Remote Desktop (Spacedesk Mode)'),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.spaceBetween,
+                          children: [
+                            IconButton.outlined(
+                              tooltip: 'Previous Track',
+                              onPressed: pc.online
+                                  ? () => ref
+                                      .read(pcControlProvider.notifier)
+                                      .sendRemoteInput('key_combo', payload: {
+                                        'keys': ['prev_track']
+                                      })
+                                  : null,
+                              icon: const Icon(Icons.skip_previous),
+                            ),
+                            IconButton.filled(
+                              tooltip: 'Play / Pause',
+                              onPressed: pc.online
+                                  ? () => ref
+                                      .read(pcControlProvider.notifier)
+                                      .sendRemoteInput('key_combo', payload: {
+                                        'keys': ['play_pause']
+                                      })
+                                  : null,
+                              icon: const Icon(Icons.play_arrow),
+                            ),
+                            IconButton.outlined(
+                              tooltip: 'Next Track',
+                              onPressed: pc.online
+                                  ? () => ref
+                                      .read(pcControlProvider.notifier)
+                                      .sendRemoteInput('key_combo', payload: {
+                                        'keys': ['next_track']
+                                      })
+                                  : null,
+                              icon: const Icon(Icons.skip_next),
+                            ),
+                            IconButton.outlined(
+                              tooltip: 'Volume Down',
+                              onPressed: pc.online
+                                  ? () => ref
+                                      .read(pcControlProvider.notifier)
+                                      .sendRemoteInput('key_combo', payload: {
+                                        'keys': ['volume_down']
+                                      })
+                                  : null,
+                              icon: const Icon(Icons.volume_down),
+                            ),
+                            IconButton.outlined(
+                              tooltip: 'Volume Up',
+                              onPressed: pc.online
+                                  ? () => ref
+                                      .read(pcControlProvider.notifier)
+                                      .sendRemoteInput('key_combo', payload: {
+                                        'keys': ['volume_up']
+                                      })
+                                  : null,
+                              icon: const Icon(Icons.volume_up),
+                            ),
+                            IconButton.outlined(
+                              tooltip: 'Mute',
+                              onPressed: pc.online
+                                  ? () => ref
+                                      .read(pcControlProvider.notifier)
+                                      .sendRemoteInput('key_combo', payload: {
+                                        'keys': ['volume_mute']
+                                      })
+                                  : null,
+                              icon: const Icon(Icons.volume_off),
+                            ),
+                          ],
                         ),
                       ],
                     ),

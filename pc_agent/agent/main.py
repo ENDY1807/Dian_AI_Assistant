@@ -1,6 +1,9 @@
 import asyncio
+import base64
 from contextlib import asynccontextmanager, suppress
 import ctypes
+from ctypes import wintypes
+import io
 import os
 from pathlib import Path
 import platform
@@ -18,6 +21,8 @@ if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 import httpx
+import mss
+from PIL import Image
 import psutil
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -292,31 +297,332 @@ def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
             user32.keybd_event(vk, 0, 0x0002, 0)
 
 
-def _type_unicode_text(text: str) -> None:
+def _capture_screen_base64(max_width: int = 1024, quality: int = 55) -> str:
+    """Capture primary monitor and encode as a lightweight JPEG base64 string."""
+    with mss.mss() as sct:
+        monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        raw = sct.grab(monitor)
+        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+    if img.width > max_width:
+        ratio = max_width / float(img.width)
+        new_h = max(1, int(img.height * ratio))
+        img = img.resize((max_width, new_h), Image.Resampling.BILINEAR)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=quality, optimize=True)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _get_screen_size() -> tuple[int, int]:
     user32 = ctypes.windll.user32
+    return max(1, int(user32.GetSystemMetrics(0))), max(1, int(user32.GetSystemMetrics(1)))
+
+
+def _resolve_xy(payload: dict[str, Any], x_key: str = "x", y_key: str = "y") -> tuple[int, int]:
+    sw, sh = _get_screen_size()
+    rx = float(payload.get(x_key, 0.5))
+    ry = float(payload.get(y_key, 0.5))
+    if 0.0 <= rx <= 1.0 and 0.0 <= ry <= 1.0:
+        return int(rx * sw), int(ry * sh)
+    return int(rx), int(ry)
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class _INPUT_UNION(ctypes.Union):
+    _fields_ = [("ki", _KEYBDINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
+
+
+def _type_unicode_text(text: str) -> None:
+    """Type arbitrary Unicode text reliably using Windows SendInput KEYEVENTF_UNICODE."""
+    if not text:
+        return
+    user32 = ctypes.windll.user32
+    KEYEVENTF_UNICODE = 0x0004
+    KEYEVENTF_KEYUP = 0x0002
     for ch in text:
-        vk = user32.VkKeyScanW(ord(ch))
-        if vk == -1:
+        if ch == "\n":
+            _press_combo(False, 0x0D)
             continue
-        shift = (vk & 0x0100) != 0
-        key_code = vk & 0xFF
-        if shift:
-            user32.keybd_event(0x10, 0, 0, 0)
-        user32.keybd_event(key_code, 0, 0, 0)
-        user32.keybd_event(key_code, 0, 0x0002, 0)
-        if shift:
-            user32.keybd_event(0x10, 0, 0x0002, 0)
-        time.sleep(0.01)
+        code = ord(ch)
+        down = _INPUT(
+            type=1,
+            union=_INPUT_UNION(
+                ki=_KEYBDINPUT(wVk=0, wScan=code, dwFlags=KEYEVENTF_UNICODE, time=0, dwExtraInfo=0)
+            ),
+        )
+        up = _INPUT(
+            type=1,
+            union=_INPUT_UNION(
+                ki=_KEYBDINPUT(
+                    wVk=0,
+                    wScan=code,
+                    dwFlags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                    time=0,
+                    dwExtraInfo=0,
+                )
+            ),
+        )
+        arr = (_INPUT * 2)(down, up)
+        user32.SendInput(2, arr, ctypes.sizeof(_INPUT))
+        time.sleep(0.012)
 
 
-def _press_combo(ctrl: bool, vk_key: int) -> None:
+def _press_combo(ctrl: bool, vk_key: int, alt: bool = False, shift: bool = False) -> None:
     user32 = ctypes.windll.user32
     if ctrl:
         user32.keybd_event(0x11, 0, 0, 0)  # VK_CONTROL
+    if alt:
+        user32.keybd_event(0x12, 0, 0, 0)  # VK_MENU
+    if shift:
+        user32.keybd_event(0x10, 0, 0, 0)  # VK_SHIFT
     user32.keybd_event(vk_key, 0, 0, 0)
     user32.keybd_event(vk_key, 0, 0x0002, 0)
+    if shift:
+        user32.keybd_event(0x10, 0, 0x0002, 0)
+    if alt:
+        user32.keybd_event(0x12, 0, 0x0002, 0)
     if ctrl:
         user32.keybd_event(0x11, 0, 0x0002, 0)
+
+
+_VK_NAME_MAP: dict[str, int] = {
+    "enter": 0x0D,
+    "return": 0x0D,
+    "backspace": 0x08,
+    "esc": 0x1B,
+    "escape": 0x1B,
+    "tab": 0x09,
+    "space": 0x20,
+    "up": 0x26,
+    "down": 0x28,
+    "left": 0x25,
+    "right": 0x27,
+    "win": 0x5B,
+    "delete": 0x2E,
+    "del": 0x2E,
+    "home": 0x24,
+    "end": 0x23,
+    "f1": 0x70,
+    "f2": 0x71,
+    "f3": 0x72,
+    "f4": 0x73,
+    "f5": 0x74,
+    "f11": 0x7A,
+    "play_pause": 0xB3,
+    "next_track": 0xB0,
+    "prev_track": 0xB1,
+    "volume_up": 0xAF,
+    "volume_down": 0xAE,
+    "volume_mute": 0xAD,
+}
+
+INPUT_ACTIONS = {
+    "click",
+    "double_click",
+    "right_click",
+    "move",
+    "scroll",
+    "drag",
+    "type_text",
+    "key_enter",
+    "key_backspace",
+    "key_escape",
+    "key_tab",
+    "key_space",
+    "key_up",
+    "key_down",
+    "key_left",
+    "key_right",
+    "key_win",
+    "key_alt_tab",
+    "key_combo",
+}
+
+
+def _execute_input_action(action: str, payload: dict[str, Any]) -> None:
+    """Execute remote mouse or keyboard input on Windows."""
+    if platform.system() != "Windows":
+        return
+    user32 = ctypes.windll.user32
+    MOUSEEVENTF_LEFTDOWN = 0x0002
+    MOUSEEVENTF_LEFTUP = 0x0004
+    MOUSEEVENTF_RIGHTDOWN = 0x0008
+    MOUSEEVENTF_RIGHTUP = 0x0010
+    MOUSEEVENTF_WHEEL = 0x0800
+
+    if action == "click":
+        if "x" in payload and "y" in payload:
+            px, py = _resolve_xy(payload)
+            user32.SetCursorPos(px, py)
+            time.sleep(0.02)
+        user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    elif action == "double_click":
+        if "x" in payload and "y" in payload:
+            px, py = _resolve_xy(payload)
+            user32.SetCursorPos(px, py)
+            time.sleep(0.02)
+        for _ in range(2):
+            user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+            user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            time.sleep(0.06)
+    elif action == "right_click":
+        if "x" in payload and "y" in payload:
+            px, py = _resolve_xy(payload)
+            user32.SetCursorPos(px, py)
+            time.sleep(0.02)
+        user32.mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
+        user32.mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
+    elif action == "move":
+        if "dx" in payload or "dy" in payload:
+            pt = wintypes.POINT()
+            user32.GetCursorPos(ctypes.byref(pt))
+            sw, sh = _get_screen_size()
+            nx = max(0, min(sw - 1, pt.x + int(float(payload.get("dx", 0)))))
+            ny = max(0, min(sh - 1, pt.y + int(float(payload.get("dy", 0)))))
+            user32.SetCursorPos(nx, ny)
+        else:
+            px, py = _resolve_xy(payload)
+            user32.SetCursorPos(px, py)
+    elif action == "scroll":
+        if "x" in payload and "y" in payload:
+            px, py = _resolve_xy(payload)
+            user32.SetCursorPos(px, py)
+        delta = int(payload.get("delta", -3))
+        user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta * 120, 0)
+    elif action == "drag":
+        x1, y1 = _resolve_xy(payload, "x1", "y1")
+        x2, y2 = _resolve_xy(payload, "x2", "y2")
+        user32.SetCursorPos(x1, y1)
+        time.sleep(0.03)
+        user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        time.sleep(0.05)
+        user32.SetCursorPos((x1 + x2) // 2, (y1 + y2) // 2)
+        time.sleep(0.03)
+        user32.SetCursorPos(x2, y2)
+        time.sleep(0.03)
+        user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    elif action == "type_text":
+        _type_unicode_text(str(payload.get("text", "")))
+    elif action == "key_enter":
+        _press_combo(False, 0x0D)
+    elif action == "key_backspace":
+        _press_combo(False, 0x08)
+    elif action == "key_escape":
+        _press_combo(False, 0x1B)
+    elif action == "key_tab":
+        _press_combo(False, 0x09)
+    elif action == "key_space":
+        _press_combo(False, 0x20)
+    elif action == "key_up":
+        _press_combo(False, 0x26)
+    elif action == "key_down":
+        _press_combo(False, 0x28)
+    elif action == "key_left":
+        _press_combo(False, 0x25)
+    elif action == "key_right":
+        _press_combo(False, 0x27)
+    elif action == "key_win":
+        _press_combo(False, 0x5B)
+    elif action == "key_alt_tab":
+        _press_combo(False, 0x09, alt=True)
+    elif action == "key_combo":
+        keys = [str(k).strip().lower() for k in (payload.get("keys") or []) if str(k).strip()]
+        ctrl = "ctrl" in keys or "control" in keys
+        alt = "alt" in keys
+        shift = "shift" in keys
+        main_keys = [k for k in keys if k not in {"ctrl", "control", "alt", "shift"}]
+        if not main_keys:
+            return
+        k = main_keys[-1]
+        vk = _VK_NAME_MAP.get(k)
+        if vk is None and len(k) == 1:
+            vk = ord(k.upper())
+        if vk is not None:
+            _press_combo(ctrl, vk, alt=alt, shift=shift)
+
+
+def _request_vision_plan(goal: str, screen_b64: str, step_idx: int, history: list[str]) -> dict[str, Any]:
+    """Ask dian-api Gemini Vision for exact normalized UI actions to achieve goal."""
+    url = settings.supabase_api_url.strip().rstrip("/")
+    token = settings.supabase_api_token.strip()
+    if not url or not token:
+        return {"done": True, "actions": []}
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            resp = client.post(
+                f"{url}/pc/vision-plan",
+                headers={"Authorization": f"Bearer {token}"},
+                json={
+                    "goal": goal,
+                    "screen_base64": screen_b64,
+                    "step": step_idx,
+                    "history": history[-6:],
+                },
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, dict):
+                    return data
+    except Exception:
+        pass
+    return {"done": True, "actions": []}
+
+
+def _execute_gui_task(payload: dict[str, Any]) -> None:
+    """Multi-step Vision-guided UI automation so DIAN can perform any on-screen task."""
+    if platform.system() != "Windows":
+        return
+    goal = str(payload.get("goal", "")).strip()
+    app_name = str(payload.get("app_name", "")).strip()
+    max_steps = max(1, min(8, int(payload.get("max_steps", 5))))
+    if not goal:
+        return
+
+    if app_name:
+        if _focus_window_by_exe(app_name):
+            time.sleep(0.5)
+        else:
+            try:
+                _execute_windows_app_action("open_any_app", {"target": app_name})
+                time.sleep(2.5)
+                _focus_window_by_exe(app_name)
+                time.sleep(0.4)
+            except Exception:
+                pass
+
+    history: list[str] = []
+    for step_idx in range(1, max_steps + 1):
+        screen_b64 = _capture_screen_base64(max_width=1280, quality=65)
+        plan = _request_vision_plan(goal, screen_b64, step_idx, history)
+        actions = plan.get("actions") or []
+        if not isinstance(actions, list) or not actions:
+            break
+        for act_item in actions:
+            if not isinstance(act_item, dict):
+                continue
+            act_name = str(act_item.get("action", "")).strip().lower()
+            if act_name in INPUT_ACTIONS:
+                _execute_input_action(act_name, act_item)
+                history.append(f"step {step_idx}: {act_name} {act_item}")
+                time.sleep(0.3)
+            elif act_name == "wait":
+                time.sleep(min(3.0, float(act_item.get("seconds", 1.0))))
+        if plan.get("done"):
+            break
+        time.sleep(0.85)
 
 
 def _execute_search_and_play(payload: dict[str, Any]) -> None:
@@ -332,13 +638,33 @@ def _execute_search_and_play(payload: dict[str, Any]) -> None:
     else:
         _execute_windows_app_action("open_any_app", {"target": app_name})
         time.sleep(2.5)
+        _focus_window_by_exe(app_name)
+        time.sleep(0.4)
+
     # Ctrl+F (0x46) or Ctrl+K (0x4B) to focus in-app search bar
     vk_letter = 0x4B if "k" in shortcut else 0x46
     _press_combo(True, vk_letter)
     time.sleep(0.35)
+    _press_combo(True, 0x41)  # Ctrl+A to clear previous search query
+    time.sleep(0.1)
     _type_unicode_text(query)
     time.sleep(0.35)
     _press_combo(False, 0x0D)  # Enter
+    time.sleep(1.3)
+
+    # Use Vision-guided UI automation to actually click Play / double-click the first song result
+    _execute_gui_task(
+        {
+            "app_name": app_name,
+            "goal": (
+                f"In {app_name}, search results for '{query}' should now be visible. "
+                f"Click the Play button on the first matching song/track (or double-click the first song row) "
+                f"so the song actually starts playing. If the search bar wasn't focused, click the search bar, type '{query}', press Enter, and play the first result. "
+                f"Once playback is started, return done=true."
+            ),
+            "max_steps": 3,
+        }
+    )
 
 
 def _execute_write_pc_file(payload: dict[str, Any]) -> None:
@@ -376,7 +702,8 @@ async def _supabase_heartbeat_loop() -> None:
         return
 
     installed_names = sorted(_START_MENU_CACHE.keys())[:120]
-    async with httpx.AsyncClient(timeout=8.0) as client:
+    watch_screen = False
+    async with httpx.AsyncClient(timeout=10.0) as client:
         while True:
             try:
                 payload: dict[str, Any] = {
@@ -386,6 +713,10 @@ async def _supabase_heartbeat_loop() -> None:
                     "installed_apps": installed_names,
                     "running_apps": _get_running_apps(),
                 }
+                if watch_screen:
+                    payload["screen_base64"] = await asyncio.to_thread(
+                        _capture_screen_base64, 1024, 52
+                    )
                 resp = await client.post(
                     f"{url}/pc/heartbeat",
                     headers={"Authorization": f"Bearer {token}"},
@@ -393,6 +724,7 @@ async def _supabase_heartbeat_loop() -> None:
                 )
                 if resp.status_code == 200:
                     data = resp.json()
+                    watch_screen = bool(data.get("watch_screen", False))
                     custom = data.get("custom_apps")
                     if isinstance(custom, dict):
                         _CUSTOM_APPS_CACHE.clear()
@@ -422,6 +754,20 @@ async def _supabase_heartbeat_loop() -> None:
                                 )
                             except Exception:
                                 pass
+                        elif act == "pc_gui_task":
+                            try:
+                                await asyncio.to_thread(
+                                    _execute_gui_task, cmd_payload
+                                )
+                            except Exception:
+                                pass
+                        elif act in INPUT_ACTIONS:
+                            try:
+                                await asyncio.to_thread(
+                                    _execute_input_action, act, cmd_payload
+                                )
+                            except Exception:
+                                pass
                         elif act == "write_pc_file":
                             try:
                                 _execute_write_pc_file(cmd_payload)
@@ -434,7 +780,7 @@ async def _supabase_heartbeat_loop() -> None:
                                 pass
             except Exception:
                 pass
-            await asyncio.sleep(2.5)
+            await asyncio.sleep(0.55 if watch_screen else 2.5)
 
 
 @asynccontextmanager
@@ -558,6 +904,38 @@ def notifications() -> list[dict[str, Any]]:
             }
         )
     return alerts
+
+
+class InputRequest(BaseModel):
+    action: str
+    payload: dict[str, Any] = {}
+
+
+@app.get("/screen", dependencies=[Depends(verify_token)])
+def get_screen(max_width: int = 1024, quality: int = 55) -> dict[str, Any]:
+    if platform.system() != "Windows":
+        raise HTTPException(status_code=501, detail="Screen capture only supported on Windows.")
+    sw, sh = _get_screen_size()
+    return {
+        "online": True,
+        "width": sw,
+        "height": sh,
+        "screen_base64": _capture_screen_base64(
+            max_width=max(320, min(1920, max_width)),
+            quality=max(25, min(90, quality)),
+        ),
+    }
+
+
+@app.post("/input", dependencies=[Depends(verify_token)])
+def post_input(req: InputRequest) -> dict[str, Any]:
+    if platform.system() != "Windows":
+        raise HTTPException(status_code=501, detail="Remote input only supported on Windows.")
+    act = req.action.strip().lower()
+    if act not in INPUT_ACTIONS:
+        raise HTTPException(status_code=400, detail=f"Input action '{act}' not allowed.")
+    _execute_input_action(act, req.payload)
+    return {"status": "executed", "action": act}
 
 
 @app.post("/power", dependencies=[Depends(verify_token)])

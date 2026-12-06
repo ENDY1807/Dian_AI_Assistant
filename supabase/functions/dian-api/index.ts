@@ -19,7 +19,9 @@ Kemampuan & Tool kamu:
 - Coding di PC: Gunakan write_pc_file jika pengguna meminta dibuatkan codingan/file/script di PC (simpan di dalam D:\\Coding\\DIAN_Projects\\... atau folder kerja aman), dan jika perlu langsung buka di VS Code pakai control_pc_app.
 - Pencarian di Browser & Aplikasi PC:
   - Jika pengguna ingin mencari sesuatu di YouTube, Google, Chrome, Opera, atau Edge (misal "cariin video ... di YouTube", "cari ... di Chrome/Opera"), gunakan control_pc_app dengan action="open_url" dan URL pencarian langsung (YouTube: https://www.youtube.com/results?search_query=..., Google: https://www.google.com/search?q=...) serta isi browser ("chrome", "edge", "opera", atau kosong untuk default).
-  - Jika pengguna ingin memutar/mendengarkan lagu di Auralys (misal "gw mau dengerin lagu good 4 u", "putar lagu ... di auralys"), langsung gunakan app_search_and_play dengan app_name="auralys" dan query="<judul lagu>".
+  - Jika pengguna ingin memutar/mendengarkan lagu di Auralys (misal "gw mau dengerin lagu good 4 u", "putar lagu ... di auralys"), langsung gunakan app_search_and_play dengan app_name="auralys", query="<judul lagu>", dan shortcut="ctrl+k" (PC Agent akan mencari lalu otomatis mengklik tombol Play agar lagu langsung berputar).
+  - Untuk kontrol media/musik cepat (play/pause, lagu berikutnya/sebelumnya, volume naik/turun/mute), gunakan control_pc_app dengan action="media_control".
+  - Untuk perintah media lanjutan atau tugas GUI apapun di layar PC (misal: "buat playlist baru bernama Chill di Auralys", "masukkan lagu X ke playlist", "klik tombol ...", "buka menu ... di aplikasi ...", "lakukan ... di layar"), gunakan pc_gui_task dengan app_name dan goal langkah demi langkah yang jelas.
   - Jika pengguna ingin mencari lagu atau sesuatu di dalam aplikasi desktop lain (Spotify, VS Code, Explorer, Discord, dll.), gunakan app_search_and_play.
 - PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi dan daftar aplikasi terinstall. Gunakan run_pc_workflow untuk menjalankan beberapa aksi sekaligus (buka banyak app & URL sekaligus untuk setup live stream/kerja/gaming). Gunakan control_pc_app untuk membuka 1 aplikasi (open_any_app/open_app), membuka link/website (open_url), kontrol media/volume (media_control), atau menutup aplikasi (close_app). Gunakan run_pc_command untuk perintah PowerShell khusus (wajib izin di HP). Gunakan request_pc_power_action untuk sleep/restart/shutdown. Jika ada permintaan izin yang menunggu persetujuan dan pengguna bilang "izinkan/ya/oke" atau "tolak/jangan", gunakan respond_pc_permission.`;
 
@@ -164,7 +166,7 @@ const GEMINI_DIAN_TOOLS = [
       {
         name: "app_search_and_play",
         description:
-          "Buka aplikasi (mis. auralys, spotify), fokuskan kotak pencarian, ketik judul lagu/kata kunci, dan tekan Enter untuk memutar.",
+          "Buka aplikasi musik/desktop (mis. auralys, spotify), fokuskan kotak pencarian, ketik judul lagu/kata kunci, tekan Enter, lalu otomatis klik tombol Play pada hasil pertama agar lagu langsung diputar.",
         parameters: {
           type: "OBJECT",
           properties: {
@@ -179,10 +181,33 @@ const GEMINI_DIAN_TOOLS = [
             shortcut: {
               type: "STRING",
               enum: ["ctrl+k", "ctrl+f"],
-              description: "Shortcut pencarian di aplikasi, default ctrl+f",
+              description: "Shortcut pencarian di aplikasi, default ctrl+k",
             },
           },
           required: ["app_name", "query"],
+        },
+      },
+      {
+        name: "pc_gui_task",
+        description:
+          "Jalankan tugas GUI/layar multi-langkah menggunakan Vision AI di PC (mis. buat playlist baru di Auralys/Spotify, tambah lagu ke playlist, klik tombol/menu tertentu, atau lakukan aksi apapun di layar PC sesuai perintah user).",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            app_name: {
+              type: "STRING",
+              description: "Nama aplikasi yang perlu difokuskan/dibuka dulu (opsional, mis. auralys, spotify, chrome)",
+            },
+            goal: {
+              type: "STRING",
+              description: "Tujuan lengkap yang harus dilakukan AI di layar PC, mis. 'Buat playlist baru bernama Chill Vibes di Auralys'",
+            },
+            max_steps: {
+              type: "INTEGER",
+              description: "Maksimum langkah Vision (1-8, default 5)",
+            },
+          },
+          required: ["goal"],
         },
       },
       {
@@ -671,7 +696,7 @@ async function executeDianTool(
     }
     const appName = String(args.app_name ?? "").trim();
     const query = String(args.query ?? "").trim();
-    const shortcut = String(args.shortcut ?? "ctrl+f").trim().toLowerCase();
+    const shortcut = String(args.shortcut ?? "ctrl+k").trim().toLowerCase();
     if (!appName || !query) {
       return { ok: false, detail: "Nama aplikasi dan judul wajib diisi." };
     }
@@ -684,7 +709,34 @@ async function executeDianTool(
     if (error) return { ok: false, detail: error.message };
     return {
       ok: true,
-      detail: `Perintah buka ${appName}, cari "${query}", dan putar sudah dikirim ke PC Agent.`,
+      detail: `Perintah buka ${appName}, cari "${query}", dan klik Play otomatis sudah dikirim ke PC Agent.`,
+    };
+  }
+
+  if (name === "pc_gui_task") {
+    if (!online) {
+      return {
+        ok: false,
+        online: false,
+        detail: `PC ${pcName} sedang offline / PC Agent tidak aktif.`,
+      };
+    }
+    const appName = String(args.app_name ?? "").trim();
+    const goal = String(args.goal ?? "").trim();
+    const maxSteps = Math.max(1, Math.min(8, Number(args.max_steps ?? 5) || 5));
+    if (!goal) {
+      return { ok: false, detail: "Tujuan (goal) tugas GUI wajib diisi." };
+    }
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action: "pc_gui_task",
+      payload: { app_name: appName, goal, max_steps: maxSteps },
+      status: "pending",
+    });
+    if (error) return { ok: false, detail: error.message };
+    return {
+      ok: true,
+      detail: `Tugas GUI "${goal}"${appName ? ` di ${appName}` : ""} sudah dikirim ke PC Agent untuk dieksekusi dengan Vision AI.`,
     };
   }
 
@@ -1297,6 +1349,10 @@ Deno.serve(async (req: Request) => {
     const runningApps = Array.isArray(body.running_apps)
       ? body.running_apps
       : undefined;
+    const screenBase64 = typeof body.screen_base64 === "string" &&
+        body.screen_base64.length > 0
+      ? body.screen_base64
+      : undefined;
 
     const upsertData: Record<string, unknown> = {
       pc_name: pcName,
@@ -1309,6 +1365,9 @@ Deno.serve(async (req: Request) => {
     }
     if (runningApps !== undefined) {
       upsertData.running_apps = runningApps;
+    }
+    if (screenBase64 !== undefined) {
+      upsertData.screen_base64 = screenBase64;
     }
 
     const { error: hbErr } = await supabase
@@ -1489,9 +1548,22 @@ Deno.serve(async (req: Request) => {
       "click",
       "right_click",
       "double_click",
+      "move",
+      "scroll",
+      "drag",
       "type_text",
       "key_enter",
       "key_backspace",
+      "key_escape",
+      "key_tab",
+      "key_space",
+      "key_up",
+      "key_down",
+      "key_left",
+      "key_right",
+      "key_win",
+      "key_alt_tab",
+      "key_combo",
     ];
     if (!allowed.includes(action)) {
       return jsonResponse({ detail: "Input action not allowed." }, 400);
@@ -1504,6 +1576,87 @@ Deno.serve(async (req: Request) => {
     });
     if (error) return jsonResponse({ detail: error.message }, 500);
     return jsonResponse({ status: "queued", action });
+  }
+
+  // PC Vision Automation: Plan next UI actions from a PC screenshot using Gemini Vision
+  if (req.method === "POST" && path === "/pc/vision-plan") {
+    if (!aiApiKey) {
+      return jsonResponse({ detail: "AI_API_KEY not configured", done: true, actions: [] }, 500);
+    }
+    const body = await req.json();
+    const goal = String(body.goal ?? "").trim();
+    const screenB64 = String(body.screen_base64 ?? "").trim();
+    const step = Number(body.step ?? 1);
+    const history = Array.isArray(body.history) ? body.history : [];
+    if (!goal || !screenB64) {
+      return jsonResponse({ done: true, actions: [] }, 400);
+    }
+
+    const visionPrompt = `You are a Windows desktop GUI automation agent.
+Goal: ${goal}
+Current step: ${step}
+Previous actions: ${JSON.stringify(history)}
+
+Analyze the attached screenshot of the user's PC screen and decide the exact next action(s) to accomplish the goal.
+All coordinates x and y MUST be normalized floats between 0.0 and 1.0 (where 0.0,0.0 is top-left and 1.0,1.0 is bottom-right).
+Available actions:
+- {"action": "click", "x": 0.5, "y": 0.5}
+- {"action": "double_click", "x": 0.5, "y": 0.5}
+- {"action": "right_click", "x": 0.5, "y": 0.5}
+- {"action": "type_text", "text": "..."}
+- {"action": "key_enter"}
+- {"action": "key_escape"}
+- {"action": "key_tab"}
+- {"action": "key_combo", "keys": ["ctrl", "k"]}
+- {"action": "scroll", "x": 0.5, "y": 0.5, "delta": -3}
+- {"action": "wait", "seconds": 1.0}
+
+Reply ONLY with valid JSON matching:
+{"done": false, "reason": "short reason", "actions": [{"action": "click", "x": 0.42, "y": 0.31}]}
+Set "done": true if the goal is already achieved or after this batch of actions completes it.`;
+
+    const visionModel = aiModel.includes("gemini") ? aiModel : "gemini-2.5-flash";
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${visionModel}:generateContent?key=${encodeURIComponent(aiApiKey)}`;
+    const gResp = await fetch(geminiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { text: visionPrompt },
+              {
+                inline_data: {
+                  mime_type: "image/jpeg",
+                  data: screenB64,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+    if (!gResp.ok) {
+      const errText = await gResp.text();
+      return jsonResponse({ done: true, actions: [], detail: errText }, 502);
+    }
+    const gData = await gResp.json();
+    const rawText = gData?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
+    try {
+      const parsed = JSON.parse(rawText);
+      return jsonResponse({
+        done: Boolean(parsed.done),
+        reason: String(parsed.reason ?? ""),
+        actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+      });
+    } catch {
+      return jsonResponse({ done: true, actions: [], raw: rawText });
+    }
   }
 
   // PC Relay: Queue confirmed power action for PC Agent
