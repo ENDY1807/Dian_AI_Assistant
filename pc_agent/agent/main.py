@@ -299,10 +299,15 @@ def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
 
 def _capture_screen_base64(max_width: int = 1024, quality: int = 55) -> str:
     """Capture primary monitor and encode as a lightweight JPEG base64 string."""
-    with mss.mss() as sct:
-        monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
-        raw = sct.grab(monitor)
-        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+    try:
+        with mss.mss() as sct:
+            monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+            raw = sct.grab(monitor)
+            img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+    except Exception:
+        from PIL import ImageGrab
+
+        img = ImageGrab.grab().convert("RGB")
     if img.width > max_width:
         ratio = max_width / float(img.width)
         new_h = max(1, int(img.height * ratio))
@@ -588,11 +593,21 @@ def _execute_gui_task(payload: dict[str, Any]) -> None:
     goal = str(payload.get("goal", "")).strip()
     app_name = str(payload.get("app_name", "")).strip()
     max_steps = max(1, min(8, int(payload.get("max_steps", 5))))
+    delay_seconds = max(0.0, min(8.0, float(payload.get("delay_seconds", 0.0))))
     if not goal:
         return
 
+    if delay_seconds > 0:
+        time.sleep(delay_seconds)
+
     if app_name:
-        if _focus_window_by_exe(app_name):
+        lower_app = app_name.lower()
+        if lower_app in {"youtube", "google", "browser", "web", "internet"}:
+            for b in ("opera", "chrome", "msedge"):
+                if _focus_window_by_exe(b):
+                    time.sleep(0.4)
+                    break
+        elif _focus_window_by_exe(app_name):
             time.sleep(0.5)
         else:
             try:
@@ -745,6 +760,8 @@ async def _supabase_heartbeat_loop() -> None:
                         }:
                             try:
                                 _execute_windows_app_action(act, cmd_payload)
+                                if act == "open_url":
+                                    await asyncio.sleep(1.8)
                             except Exception:
                                 pass
                         elif act == "app_search_and_play":

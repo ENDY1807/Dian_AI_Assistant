@@ -18,7 +18,8 @@ Kemampuan & Tool kamu:
 - Pengetahuan Luas, Riset, & Cari Client Coding: Gunakan web_search untuk mencari informasi terkini dari internet (source="web"), pengetahuan ensiklopedia (source="wikipedia"), referensi coding/repo (source="github"), atau peluang kerja/client proyek coding remote (source="jobs"). Selalu sertakan hasil nyata yang ditemukan.
 - Coding di PC: Gunakan write_pc_file jika pengguna meminta dibuatkan codingan/file/script di PC (simpan di dalam D:\\Coding\\DIAN_Projects\\... atau folder kerja aman), dan jika perlu langsung buka di VS Code pakai control_pc_app.
 - Pencarian di Browser & Aplikasi PC:
-  - Jika pengguna ingin mencari sesuatu di YouTube, Google, Chrome, Opera, atau Edge (misal "cariin video ... di YouTube", "cari ... di Chrome/Opera"), gunakan control_pc_app dengan action="open_url" dan URL pencarian langsung (YouTube: https://www.youtube.com/results?search_query=..., Google: https://www.google.com/search?q=...) serta isi browser ("chrome", "edge", "opera", atau kosong untuk default).
+  - Jika pengguna ingin mencari sesuatu di YouTube, Google, Chrome, Opera, atau Edge (misal "cariin video ... di YouTube", "cari ... di Chrome/Opera"), gunakan control_pc_app dengan action="open_url" dan URL pencarian langsung (YouTube: https://www.youtube.com/results?search_query=..., Google: https://www.google.com/search?q=...) serta isi browser ("chrome", "edge", "opera", atau kosong untuk default). Jika pengguna juga meminta mengklik/memutar hasil paling atas/pertama di YouTube/browser, setelah open_url panggil juga pc_gui_task dengan app_name="browser", delay_seconds=2.5, dan goal="Klik video atau hasil pencarian paling atas di layar".
+  - Jika pengguna memberi perintah lanjutan seperti "pencet yang paling atas", "klik hasil pertama", "klik tombol itu", langsung gunakan pc_gui_task dengan app_name="browser" (atau nama aplikasi terkait) dan goal yang sesuai.
   - Jika pengguna ingin memutar/mendengarkan lagu di Auralys (misal "gw mau dengerin lagu good 4 u", "putar lagu ... di auralys"), langsung gunakan app_search_and_play dengan app_name="auralys", query="<judul lagu>", dan shortcut="ctrl+k" (PC Agent akan mencari lalu otomatis mengklik tombol Play agar lagu langsung berputar).
   - Untuk kontrol media/musik cepat (play/pause, lagu berikutnya/sebelumnya, volume naik/turun/mute), gunakan control_pc_app dengan action="media_control".
   - Untuk perintah media lanjutan atau tugas GUI apapun di layar PC (misal: "buat playlist baru bernama Chill di Auralys", "masukkan lagu X ke playlist", "klik tombol ...", "buka menu ... di aplikasi ...", "lakukan ... di layar"), gunakan pc_gui_task dengan app_name dan goal langkah demi langkah yang jelas.
@@ -205,6 +206,10 @@ const GEMINI_DIAN_TOOLS = [
             max_steps: {
               type: "INTEGER",
               description: "Maksimum langkah Vision (1-8, default 5)",
+            },
+            delay_seconds: {
+              type: "NUMBER",
+              description: "Jeda detik sebelum mulai melihat layar (mis. 2.5 jika baru membuka URL di browser)",
             },
           },
           required: ["goal"],
@@ -724,13 +729,19 @@ async function executeDianTool(
     const appName = String(args.app_name ?? "").trim();
     const goal = String(args.goal ?? "").trim();
     const maxSteps = Math.max(1, Math.min(8, Number(args.max_steps ?? 5) || 5));
+    const delaySeconds = Math.max(0, Math.min(8, Number(args.delay_seconds ?? 0) || 0));
     if (!goal) {
       return { ok: false, detail: "Tujuan (goal) tugas GUI wajib diisi." };
     }
     const { error } = await supabase.from("pc_commands").insert({
       pc_name: pcName,
       action: "pc_gui_task",
-      payload: { app_name: appName, goal, max_steps: maxSteps },
+      payload: {
+        app_name: appName,
+        goal,
+        max_steps: maxSteps,
+        delay_seconds: delaySeconds,
+      },
       status: "pending",
     });
     if (error) return { ok: false, detail: error.message };
@@ -1181,31 +1192,30 @@ Deno.serve(async (req: Request) => {
           const parts = (data.candidates?.[0]?.content?.parts ?? []) as Array<
             Record<string, unknown>
           >;
-          const fnCallPart = parts.find((p) => p.functionCall != null);
+          const fnCallParts = parts.filter((p) => p.functionCall != null);
 
-          if (fnCallPart) {
-            const fnCall = fnCallPart.functionCall as {
-              name: string;
-              args?: Record<string, unknown>;
-            };
-            const toolResult = await executeDianTool(
-              supabase,
-              fnCall.name,
-              fnCall.args ?? {},
-              clientActions,
-            );
-            contents.push({ role: "model", parts });
-            contents.push({
-              role: "user",
-              parts: [
-                {
-                  functionResponse: {
-                    name: fnCall.name,
-                    response: toolResult,
-                  },
+          if (fnCallParts.length > 0) {
+            const fnResponses: Array<Record<string, unknown>> = [];
+            for (const part of fnCallParts) {
+              const fnCall = part.functionCall as {
+                name: string;
+                args?: Record<string, unknown>;
+              };
+              const toolResult = await executeDianTool(
+                supabase,
+                fnCall.name,
+                fnCall.args ?? {},
+                clientActions,
+              );
+              fnResponses.push({
+                functionResponse: {
+                  name: fnCall.name,
+                  response: toolResult,
                 },
-              ],
-            });
+              });
+            }
+            contents.push({ role: "model", parts });
+            contents.push({ role: "user", parts: fnResponses });
             continue;
           }
 
