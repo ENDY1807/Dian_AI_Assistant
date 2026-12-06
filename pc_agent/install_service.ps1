@@ -1,6 +1,6 @@
 # Register DIAN PC Agent to auto-start in your interactive Windows desktop session
 $AgentDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$PythonExe = Join-Path $AgentDir ".venv\Scripts\python.exe"
+$PythonExe = Join-Path $AgentDir ".venv\Scripts\pythonw.exe"
 $TaskName = "DIAN_PC_Agent"
 
 if (!(Test-Path $PythonExe)) {
@@ -8,8 +8,8 @@ if (!(Test-Path $PythonExe)) {
     exit 1
 }
 
-$Action = New-ScheduledTaskAction -Execute $PythonExe -Argument "-m uvicorn agent.main:app --host 0.0.0.0 --port 8765" -WorkingDirectory $AgentDir
+$Action = New-ScheduledTaskAction -Execute $PythonExe -Argument "run_agent.py" -WorkingDirectory $AgentDir
 $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$Principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+$Principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Force
 Write-Output "Scheduled task '$TaskName' registered for interactive desktop user '$env:USERNAME'."

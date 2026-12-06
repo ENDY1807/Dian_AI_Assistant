@@ -6,9 +6,16 @@ from pathlib import Path
 import platform
 import secrets
 import subprocess
+import sys
 import time
 from typing import Any
 import webbrowser
+
+# Ensure pythonw.exe (windowless) does not crash uvicorn logging when stdout/stderr are None.
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 import httpx
 import psutil
