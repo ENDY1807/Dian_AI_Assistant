@@ -1079,12 +1079,18 @@ Deno.serve(async (req: Request) => {
       const clientActions: Array<Record<string, unknown>> = [];
       if (aiProvider === "gemini") {
         if (!aiApiKey) throw new Error("AI_API_KEY belum diset di Secrets.");
-        const contents: Array<Record<string, unknown>> = (history ?? []).map(
-          (m) => ({
-            role: m.role === "assistant" ? "model" : "user",
-            parts: [{ text: m.content }],
-          }),
-        );
+        const contents: Array<Record<string, unknown>> = [];
+        for (const m of history ?? []) {
+          const txt = String(m.content ?? "").trim();
+          if (!txt) continue;
+          const role = m.role === "assistant" ? "model" : "user";
+          const prev = contents[contents.length - 1];
+          if (prev && prev.role === role) {
+            (prev.parts as Array<Record<string, unknown>>).push({ text: txt });
+          } else {
+            contents.push({ role, parts: [{ text: txt }] });
+          }
+        }
         const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${aiModel}:generateContent?key=${encodeURIComponent(aiApiKey)}`;
 
         // Up to 6 tool-calling turns so DIAN can inspect installed apps, save memory, and run workflows.
@@ -1101,12 +1107,20 @@ Deno.serve(async (req: Request) => {
           if (!resp.ok) {
             const statusLabel =
               resp.status === 429 ? "RATE_LIMITED_429" : `HTTP_${resp.status}`;
-            await supabase.from("ai_usage_logs").insert({
-              provider: aiProvider,
-              model: aiModel,
-              status: statusLabel,
-            });
             const errText = await resp.text();
+            await Promise.all([
+              supabase.from("ai_usage_logs").insert({
+                provider: aiProvider,
+                model: aiModel,
+                status: statusLabel,
+              }),
+              supabase.from("audit_logs").insert({
+                action: `ai.error.${resp.status}`,
+                target: aiModel,
+                result: "ERROR",
+                detail: errText.slice(0, 400),
+              }),
+            ]);
             return jsonResponse({ detail: `AI Error: ${errText}` }, 502);
           }
 
