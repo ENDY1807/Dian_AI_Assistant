@@ -186,7 +186,7 @@ class _PcControlScreenState extends ConsumerState<PcControlScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         const Text(
-                          'REMOTE DESKTOP & MEDIA CONTROL',
+                          'REMOTE MOUSE, KEYBOARD & MEDIA',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -207,9 +207,8 @@ class _PcControlScreenState extends ConsumerState<PcControlScreen> {
                                   );
                                 }
                               : null,
-                          icon: const Icon(Icons.desktop_windows_outlined),
-                          label: const Text(
-                              'Buka Remote Desktop (Spacedesk Mode)'),
+                          icon: const Icon(Icons.mouse_outlined),
+                          label: const Text('Buka Remote Mouse & Keyboard'),
                         ),
                         const SizedBox(height: 10),
                         Wrap(
