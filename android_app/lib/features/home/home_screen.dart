@@ -937,8 +937,39 @@ class _RunningAppsCard extends StatelessWidget {
     required this.online,
   });
 
-  final List<String> apps;
+  final List<RunningAppInfo> apps;
   final bool online;
+
+  (IconData, Color) _iconForApp(String exe) {
+    final k = exe.toLowerCase();
+    if (k.contains('chrome') ||
+        k.contains('edge') ||
+        k.contains('opera') ||
+        k.contains('brave') ||
+        k.contains('firefox')) {
+      return (Icons.public, JarvisColors.cyan);
+    }
+    if (k.contains('auralys') || k.contains('spotify') || k.contains('vlc')) {
+      return (Icons.music_note, const Color(0xFF1DB954));
+    }
+    if (k.contains('code') ||
+        k.contains('antigravity') ||
+        k.contains('terminal') ||
+        k.contains('powershell') ||
+        k.contains('cmd')) {
+      return (Icons.code, JarvisColors.electricBlue);
+    }
+    if (k.contains('discord') || k.contains('whatsapp')) {
+      return (Icons.chat_bubble_outline, const Color(0xFF7289DA));
+    }
+    if (k.contains('explorer')) {
+      return (Icons.folder_outlined, JarvisColors.warning);
+    }
+    if (k.contains('obs') || k.contains('steam')) {
+      return (Icons.sports_esports_outlined, JarvisColors.cyan);
+    }
+    return (Icons.apps, JarvisColors.cyan);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -955,7 +986,7 @@ class _RunningAppsCard extends StatelessWidget {
               color: JarvisColors.cyan,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           if (!online)
             const Text(
               'PC sedang offline.',
@@ -963,34 +994,40 @@ class _RunningAppsCard extends StatelessWidget {
             )
           else if (apps.isEmpty)
             const Text(
-              'Belum ada aplikasi terdeteksi.',
+              'Belum ada aplikasi desktop yang terbuka.',
               style: TextStyle(fontSize: 12, color: JarvisColors.textSecondary),
             )
           else
             Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: apps
-                  .map(
-                    (app) => Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: JarvisColors.cyan.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                            color: JarvisColors.cyan.withValues(alpha: 0.35)),
-                      ),
-                      child: Text(
-                        app,
+              spacing: 8,
+              runSpacing: 8,
+              children: apps.map((app) {
+                final (icon, color) = _iconForApp(app.exe);
+                return Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: color.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 16, color: color),
+                      const SizedBox(width: 6),
+                      Text(
+                        app.name,
                         style: const TextStyle(
-                          fontSize: 11,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
                           color: JarvisColors.textPrimary,
                         ),
                       ),
-                    ),
-                  )
-                  .toList(),
+                    ],
+                  ),
+                );
+              }).toList(),
             ),
         ],
       ),

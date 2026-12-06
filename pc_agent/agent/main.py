@@ -112,45 +112,115 @@ def _discover_start_menu_apps() -> dict[str, str]:
 _START_MENU_CACHE: dict[str, str] = _discover_start_menu_apps()
 _CUSTOM_APPS_CACHE: dict[str, str] = {}
 
-_IGNORED_PROCS = {
-    "svchost.exe",
-    "conhost.exe",
-    "csrss.exe",
-    "dwm.exe",
-    "lsass.exe",
-    "services.exe",
-    "smss.exe",
-    "wininit.exe",
-    "winlogon.exe",
-    "system",
-    "system idle process",
-    "registry",
-    "fontdrvhost.exe",
-    "runtimebroker.exe",
-    "searchhost.exe",
-    "startmenuexperiencehost.exe",
+_IGNORED_WINDOW_EXES = {
+    "textinputhost.exe",
+    "applicationframehost.exe",
     "shellexperiencehost.exe",
-    "sihost.exe",
-    "taskhostw.exe",
-    "ctfmon.exe",
-    "dllhost.exe",
-    "backgroundtaskhost.exe",
+    "startmenuexperiencehost.exe",
+    "searchhost.exe",
+    "systemsettings.exe",
+    "lockapp.exe",
+    "nvidia overlay.exe",
+}
+
+_FRIENDLY_APP_NAMES: dict[str, str] = {
+    "chrome": "Google Chrome",
+    "msedge": "Microsoft Edge",
+    "opera": "Opera",
+    "brave": "Brave",
+    "firefox": "Firefox",
+    "code": "VS Code",
+    "auralys": "Auralys",
+    "spotify": "Spotify",
+    "discord": "Discord",
+    "whatsapp": "WhatsApp",
+    "explorer": "File Explorer",
+    "notepad": "Notepad",
+    "obs64": "OBS Studio",
+    "steam": "Steam",
+    "vlc": "VLC Player",
+    "windowsterminal": "Terminal",
+    "powershell": "PowerShell",
+    "cmd": "Command Prompt",
+    "antigravity": "Antigravity",
 }
 
 
-def _get_running_apps() -> list[str]:
-    names: set[str] = set()
-    for proc in psutil.process_iter(["name"]):
+def _get_running_apps() -> list[dict[str, str]]:
+    """Return only visible top-level desktop applications (excluding background processes)."""
+    if platform.system() != "Windows":
+        return []
+
+    user32 = ctypes.windll.user32
+    seen_exes: set[str] = set()
+    apps: list[dict[str, str]] = []
+
+    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def _enum_cb(hwnd: int, _lparam: int) -> bool:
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value.strip()
+        if not title or title in {"Program Manager", "Settings"}:
+            return True
+
+        pid = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return True
         try:
-            raw = (proc.info.get("name") or "").strip()
-            if not raw or raw.lower() in _IGNORED_PROCS:
-                continue
-            clean = raw[:-4] if raw.lower().endswith(".exe") else raw
-            if clean:
-                names.add(clean)
+            exe_name = psutil.Process(pid.value).name()
         except Exception:
-            continue
-    return sorted(names)[:25]
+            return True
+
+        lower_exe = exe_name.lower()
+        if lower_exe in _IGNORED_WINDOW_EXES:
+            return True
+        stem = lower_exe[:-4] if lower_exe.endswith(".exe") else lower_exe
+        if stem in seen_exes:
+            return True
+        seen_exes.add(stem)
+        friendly = _FRIENDLY_APP_NAMES.get(stem, stem.capitalize())
+        apps.append({"name": friendly, "exe": stem, "title": title[:60]})
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(_enum_cb), 0)
+    return apps[:15]
+
+
+def _focus_window_by_exe(exe_stem: str) -> bool:
+    if platform.system() != "Windows":
+        return False
+    user32 = ctypes.windll.user32
+    found_hwnd: list[int] = []
+    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def _cb(hwnd: int, _lp: int) -> bool:
+        if not user32.IsWindowVisible(hwnd) or user32.GetWindowTextLengthW(hwnd) <= 0:
+            return True
+        pid = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        try:
+            pname = psutil.Process(pid.value).name().lower()
+            if exe_stem.lower() in pname:
+                found_hwnd.append(hwnd)
+                return False
+        except Exception:
+            pass
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(_cb), 0)
+    if found_hwnd:
+        hwnd = found_hwnd[0]
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+        return True
+    return False
 
 
 def _execute_windows_app_action(action: str, payload: dict[str, Any]) -> None:
@@ -254,17 +324,20 @@ def _execute_search_and_play(payload: dict[str, Any]) -> None:
         return
     app_name = str(payload.get("app_name", "")).strip()
     query = str(payload.get("query", "")).strip()
-    shortcut = str(payload.get("shortcut", "ctrl+f")).lower()
+    shortcut = str(payload.get("shortcut", "ctrl+k")).lower()
     if not app_name or not query:
         return
-    _execute_windows_app_action("open_any_app", {"target": app_name})
-    time.sleep(2.2)
+    if _focus_window_by_exe(app_name):
+        time.sleep(0.5)
+    else:
+        _execute_windows_app_action("open_any_app", {"target": app_name})
+        time.sleep(2.5)
     # Ctrl+F (0x46) or Ctrl+K (0x4B) to focus in-app search bar
     vk_letter = 0x4B if "k" in shortcut else 0x46
     _press_combo(True, vk_letter)
     time.sleep(0.35)
     _type_unicode_text(query)
-    time.sleep(0.3)
+    time.sleep(0.35)
     _press_combo(False, 0x0D)  # Enter
 
 

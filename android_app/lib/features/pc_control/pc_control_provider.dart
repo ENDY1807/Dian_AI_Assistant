@@ -7,6 +7,30 @@ import 'package:http/http.dart' as http;
 import '../../core/constants/app_constants.dart';
 import '../settings/settings_provider.dart';
 
+class RunningAppInfo {
+  const RunningAppInfo({
+    required this.name,
+    required this.exe,
+    this.title = '',
+  });
+
+  final String name;
+  final String exe;
+  final String title;
+
+  factory RunningAppInfo.fromJson(dynamic raw) {
+    if (raw is Map<String, dynamic>) {
+      return RunningAppInfo(
+        name: (raw['name'] ?? raw['exe'] ?? '').toString(),
+        exe: (raw['exe'] ?? '').toString().toLowerCase(),
+        title: (raw['title'] ?? '').toString(),
+      );
+    }
+    final s = raw.toString();
+    return RunningAppInfo(name: s, exe: s.toLowerCase());
+  }
+}
+
 class PcStatusState {
   const PcStatusState({
     this.pcName = 'Dell OptiPlex 3080',
@@ -37,7 +61,7 @@ class PcStatusState {
   final double? diskFreeGb;
   final int? uptimeSeconds;
   final Map<String, dynamic> temperatures;
-  final List<String> runningApps;
+  final List<RunningAppInfo> runningApps;
   final List<String> dashboardWidgets;
   final Map<String, dynamic>? serversData;
   final String? statusMessage;
@@ -166,7 +190,8 @@ class PcControlNotifier extends AsyncNotifier<PcStatusState> {
       temperatures:
           (pcData?['temperatures'] as Map<String, dynamic>?) ?? const {},
       runningApps: ((pcData?['running_apps'] as List?) ?? const [])
-          .map((e) => e.toString())
+          .map(RunningAppInfo.fromJson)
+          .where((a) => a.name.isNotEmpty)
           .toList(),
       dashboardWidgets: ((pcData?['dashboard_widgets'] as List?) ?? const [])
           .map((e) => e.toString())
