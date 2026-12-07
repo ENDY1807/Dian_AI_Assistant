@@ -246,9 +246,39 @@ class VoiceService {
 
   static String sanitizeForSpeech(String raw) {
     return raw
-        .replaceAll(RegExp(r'\*\*|\*|`|#{1,6}\s?'), '')
+        .replaceAll(RegExp(r'```[\s\S]*?```'), ', kode sudah disiapkan, ')
+        .replaceAll(RegExp(r'https?://\S+'), 'tautan')
+        .replaceAll(RegExp(r'\*\*|\*|`|#{1,6}\s?|[•▪▫◦]'), '')
+        .replaceAll(RegExp(r'\s+[-–—]\s+'), ', ')
         .replaceAll(RegExp(r'\n+'), ', ')
+        .replaceAll(RegExp(r',\s*,+'), ', ')
         .trim();
+  }
+
+  static int _scoreVoice(Map v, String langPrefix) {
+    final locale = (v['locale'] ?? '').toString().toLowerCase();
+    final name = (v['name'] ?? '').toString().toLowerCase();
+    if (!locale.startsWith(langPrefix)) return -999;
+
+    var score = 0;
+    if (name.contains('network') ||
+        name.contains('neural') ||
+        name.contains('wavenet') ||
+        name.contains('natural') ||
+        name.contains('studio')) {
+      score += 100;
+    }
+    if (name.contains('idc') ||
+        name.contains('ide') ||
+        name.contains('idd') ||
+        name.contains('gadis') ||
+        name.contains('ardi')) {
+      score += 25;
+    }
+    if (name.contains('local')) {
+      score -= 40;
+    }
+    return score;
   }
 
   Future<void> speak(String text, JarvisSettings settings) async {
@@ -263,21 +293,18 @@ class VoiceService {
     try {
       final voices = await _tts.getVoices;
       if (voices is List) {
-        final maleId = voices.cast<Map>().where((v) {
-          final locale = (v['locale'] ?? '').toString().toLowerCase();
-          final name = (v['name'] ?? '').toString().toLowerCase();
-          return locale.startsWith(
-                settings.voiceLocale.split('-').first.toLowerCase(),
-              ) &&
-              (name.contains('male') ||
-                  name.contains('idd') ||
-                  name.contains('id-id-x-idd') ||
-                  name.contains('ardiansyah'));
-        }).toList();
-        if (maleId.isNotEmpty) {
+        final langPrefix =
+            settings.voiceLocale.split('-').first.toLowerCase();
+        final candidates = voices
+            .cast<Map>()
+            .where((v) => _scoreVoice(v, langPrefix) > -500)
+            .toList()
+          ..sort((a, b) =>
+              _scoreVoice(b, langPrefix).compareTo(_scoreVoice(a, langPrefix)));
+        if (candidates.isNotEmpty) {
           await _tts.setVoice({
-            'name': maleId.first['name'].toString(),
-            'locale': maleId.first['locale'].toString(),
+            'name': candidates.first['name'].toString(),
+            'locale': candidates.first['locale'].toString(),
           });
         }
       }

@@ -23,6 +23,8 @@ Kemampuan & Tool kamu:
   - Jika pengguna ingin memutar/mendengarkan lagu di Auralys (misal "gw mau dengerin lagu good 4 u", "putar lagu ... di auralys"), langsung gunakan app_search_and_play dengan app_name="auralys", query="<judul lagu>", dan shortcut="ctrl+k" (PC Agent akan mencari lalu otomatis mengklik tombol Play agar lagu langsung berputar).
   - Untuk kontrol media/musik cepat (play/pause, lagu berikutnya/sebelumnya, volume naik/turun/mute), gunakan control_pc_app dengan action="media_control".
   - Untuk perintah media lanjutan atau tugas GUI apapun di layar PC (misal: "buat playlist baru bernama Chill di Auralys", "masukkan lagu X ke playlist", "klik tombol ...", "buka menu ... di aplikasi ...", "lakukan ... di layar"), gunakan pc_gui_task dengan app_name dan goal langkah demi langkah yang jelas.
+  - Akses Penuh PC & File: Gunakan pc_explore untuk melihat isi folder (Desktop, Documents, Downloads, drive D:, C:, dll.), membaca isi file teks/kode, mencari file, atau mengecek daftar proses & drive di PC. Gunakan pc_screen_inspect jika pengguna bertanya apa yang sedang tampil di layar PC sekarang. write_pc_file dapat menulis/membuat file di path absolut manapun yang aman di PC maupun di D:\\Coding\\DIAN_Projects.
+  - Bermain Game di PC: Jika pengguna memerintahkan bermain atau mengontrol game di PC (misal "mainkan game ...", "bantu mainin ...", "jalan ke depan / pencet W / serang / klik Play di game"), gunakan pc_play_game (akan membuka/memfokuskan game dan menjalankan kontrol Vision + hardware scan-code key_hold/mouse_move_rel/click). Jika pengguna bilang "berhenti main" atau "stop game", gunakan stop_game.
   - Jika pengguna ingin mencari lagu atau sesuatu di dalam aplikasi desktop lain (Spotify, VS Code, Explorer, Discord, dll.), gunakan app_search_and_play.
 - PC Target (Dell OptiPlex 3080): Gunakan get_pc_status untuk cek PC/CPU/RAM/disk/notifikasi dan daftar aplikasi terinstall. Gunakan run_pc_workflow untuk menjalankan beberapa aksi sekaligus (buka banyak app & URL sekaligus untuk setup live stream/kerja/gaming). Gunakan control_pc_app untuk membuka 1 aplikasi (open_any_app/open_app), membuka link/website (open_url), kontrol media/volume (media_control), atau menutup aplikasi (close_app). Gunakan run_pc_command untuk perintah PowerShell khusus (wajib izin di HP). Gunakan request_pc_power_action untuk sleep/restart/shutdown. Jika ada permintaan izin yang menunggu persetujuan dan pengguna bilang "izinkan/ya/oke" atau "tolak/jangan", gunakan respond_pc_permission.`;
 
@@ -216,9 +218,83 @@ const GEMINI_DIAN_TOOLS = [
         },
       },
       {
+        name: "pc_explore",
+        description:
+          "Akses file, folder, drive, dan proses di seluruh PC (list_dir, read_file, search_files, list_processes, list_drives).",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            operation: {
+              type: "STRING",
+              enum: ["list_dir", "read_file", "search_files", "list_processes", "list_drives"],
+              description: "Operasi eksplorasi PC",
+            },
+            path: {
+              type: "STRING",
+              description: "Path folder atau file di PC (opsional untuk list_dir default Desktop, wajib untuk read_file)",
+            },
+            query: {
+              type: "STRING",
+              description: "Kata kunci nama file untuk search_files",
+            },
+          },
+          required: ["operation"],
+        },
+      },
+      {
+        name: "pc_screen_inspect",
+        description:
+          "Lihat layar PC saat ini menggunakan Vision AI dan jawab pertanyaan user tentang apa yang tampil di layar.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            question: {
+              type: "STRING",
+              description: "Apa yang ingin dicek/dibaca di layar PC sekarang",
+            },
+          },
+          required: ["question"],
+        },
+      },
+      {
+        name: "pc_play_game",
+        description:
+          "Mainkan atau kontrol game di PC menggunakan Vision AI + input hardware scan-code (buka/fokus game, tekan/tahan tombol WASD/Space, gerakkan kamera, klik/serang).",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            game_name: {
+              type: "STRING",
+              description: "Nama game yang dibuka/difokuskan (opsional jika game sudah terbuka di layar)",
+            },
+            goal: {
+              type: "STRING",
+              description: "Instruksi cara bermain atau aksi yang harus dilakukan di game",
+            },
+            duration_seconds: {
+              type: "NUMBER",
+              description: "Durasi sesi kontrol game dalam detik (3-90, default 25)",
+            },
+            max_steps: {
+              type: "INTEGER",
+              description: "Maksimum langkah Vision (1-25, default 10)",
+            },
+          },
+          required: ["goal"],
+        },
+      },
+      {
+        name: "stop_game",
+        description: "Hentikan loop bermain game di PC segera.",
+        parameters: {
+          type: "OBJECT",
+          properties: {},
+        },
+      },
+      {
         name: "write_pc_file",
         description:
-          "Buat atau tulis file codingan / script langsung di folder kerja PC (D:\\Coding\\DIAN_Projects\\...).",
+          "Buat atau tulis file codingan / teks di D:\\Coding\\DIAN_Projects\\... atau path absolut aman mana pun di PC.",
         parameters: {
           type: "OBJECT",
           properties: {
@@ -749,6 +825,135 @@ async function executeDianTool(
       ok: true,
       detail: `Tugas GUI "${goal}"${appName ? ` di ${appName}` : ""} sudah dikirim ke PC Agent untuk dieksekusi dengan Vision AI.`,
     };
+  }
+
+  if (name === "pc_explore") {
+    if (!online) {
+      return { ok: false, online: false, detail: `PC ${pcName} sedang offline / PC Agent tidak aktif.` };
+    }
+    const requestId = crypto.randomUUID();
+    const operation = String(args.operation ?? "list_dir").trim();
+    const pathArg = String(args.path ?? "").trim();
+    const query = String(args.query ?? "").trim();
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action: "pc_explore",
+      payload: { request_id: requestId, operation, path: pathArg, query },
+      status: "pending",
+    });
+    if (error) return { ok: false, detail: error.message };
+
+    for (let i = 0; i < 14; i++) {
+      await new Promise((r) => setTimeout(r, 400));
+      const { data: row } = await supabase
+        .from("pc_heartbeats")
+        .select("metrics")
+        .eq("pc_name", pcName)
+        .maybeSingle();
+      const res = (row?.metrics as Record<string, unknown> | undefined)?.last_tool_result as
+        | Record<string, unknown>
+        | undefined;
+      if (res && res.request_id === requestId) {
+        return res;
+      }
+    }
+    return { ok: false, detail: "Timeout menunggu hasil eksplorasi dari PC Agent." };
+  }
+
+  if (name === "pc_screen_inspect") {
+    if (!online) {
+      return { ok: false, online: false, detail: `PC ${pcName} sedang offline / PC Agent tidak aktif.` };
+    }
+    const requestId = crypto.randomUUID();
+    const question = String(args.question ?? "Jelaskan apa yang tampil di layar PC sekarang.").trim();
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action: "pc_screen_inspect",
+      payload: { request_id: requestId },
+      status: "pending",
+    });
+    if (error) return { ok: false, detail: error.message };
+
+    let screenB64 = "";
+    for (let i = 0; i < 14; i++) {
+      await new Promise((r) => setTimeout(r, 400));
+      const { data: row } = await supabase
+        .from("pc_heartbeats")
+        .select("metrics, screen_base64")
+        .eq("pc_name", pcName)
+        .maybeSingle();
+      const res = (row?.metrics as Record<string, unknown> | undefined)?.last_tool_result as
+        | Record<string, unknown>
+        | undefined;
+      if (res && res.request_id === requestId && typeof row?.screen_base64 === "string" && row.screen_base64.length > 0) {
+        screenB64 = row.screen_base64;
+        break;
+      }
+    }
+    if (!screenB64) {
+      return { ok: false, detail: "Gagal mengambil tangkapan layar PC tepat waktu." };
+    }
+    const aiApiKey = (Deno.env.get("AI_API_KEY") ?? "").trim();
+    const aiModel = Deno.env.get("AI_MODEL") ?? "gemini-3.5-flash-lite";
+    const visionModel = aiModel.includes("gemini") ? aiModel : "gemini-2.5-flash";
+    const gResp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${visionModel}:generateContent?key=${encodeURIComponent(aiApiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            role: "user",
+            parts: [
+              { text: `Jawab pertanyaan ini dalam bahasa Indonesia berdasarkan screenshot layar PC user:\n${question}` },
+              { inline_data: { mime_type: "image/jpeg", data: screenB64 } },
+            ],
+          }],
+        }),
+      },
+    );
+    if (!gResp.ok) return { ok: false, detail: "Gagal menganalisis layar dengan Vision AI." };
+    const gData = await gResp.json();
+    const answer = gData?.candidates?.[0]?.content?.parts?.[0]?.text ?? "Tidak terbaca.";
+    return { ok: true, screen_summary: answer };
+  }
+
+  if (name === "pc_play_game") {
+    if (!online) {
+      return { ok: false, online: false, detail: `PC ${pcName} sedang offline / PC Agent tidak aktif.` };
+    }
+    const gameName = String(args.game_name ?? "").trim();
+    const goal = String(args.goal ?? "").trim();
+    const durationSeconds = Math.max(3, Math.min(90, Number(args.duration_seconds ?? 25) || 25));
+    const maxSteps = Math.max(1, Math.min(25, Number(args.max_steps ?? 10) || 10));
+    if (!goal) return { ok: false, detail: "Instruksi bermain game wajib diisi." };
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action: "pc_play_game",
+      payload: {
+        game_name: gameName,
+        goal,
+        duration_seconds: durationSeconds,
+        max_steps: maxSteps,
+      },
+      status: "pending",
+    });
+    if (error) return { ok: false, detail: error.message };
+    return {
+      ok: true,
+      detail: `Mode bermain game${gameName ? ` (${gameName})` : ""} aktif untuk "${goal}". Bilang "berhenti main" kapan saja untuk stop.`,
+    };
+  }
+
+  if (name === "stop_game") {
+    const { error } = await supabase.from("pc_commands").insert({
+      pc_name: pcName,
+      action: "stop_game",
+      payload: {},
+      status: "pending",
+    });
+    if (error) return { ok: false, detail: error.message };
+    return { ok: true, detail: "Perintah berhenti bermain game sudah dikirim ke PC Agent." };
   }
 
   if (name === "write_pc_file") {
@@ -1618,6 +1823,10 @@ Available actions:
 - {"action": "key_escape"}
 - {"action": "key_tab"}
 - {"action": "key_combo", "keys": ["ctrl", "k"]}
+- {"action": "key_press", "key": "w"}
+- {"action": "key_hold", "key": "w", "duration_ms": 800}
+- {"action": "mouse_move_rel", "dx": 120, "dy": 0}
+- {"action": "mouse_hold", "button": "left", "duration_ms": 500}
 - {"action": "scroll", "x": 0.5, "y": 0.5, "delta": -3}
 - {"action": "wait", "seconds": 1.0}
 

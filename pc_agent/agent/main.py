@@ -10,6 +10,7 @@ import platform
 import secrets
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
 import webbrowser
@@ -86,7 +87,7 @@ def _execute_windows_power(action: str) -> None:
 
 
 def _discover_start_menu_apps() -> dict[str, str]:
-    """Scan Windows Start Menu shortcuts (.lnk) so DIAN can launch any installed app."""
+    """Scan Windows Start Menu, Desktop, and Game folders so DIAN can launch any app or game."""
     if platform.system() != "Windows":
         return {}
     roots = [
@@ -100,17 +101,40 @@ def _discover_start_menu_apps() -> dict[str, str]:
         / "Windows"
         / "Start Menu"
         / "Programs",
+        Path.home() / "Desktop",
+        Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
     ]
     apps: dict[str, str] = {}
     for root in roots:
         if not root.exists():
             continue
-        for lnk in root.rglob("*.lnk"):
-            name = lnk.stem.strip()
-            lowered = name.lower()
-            if not name or "uninstall" in lowered or "readme" in lowered:
+        for ext in ("*.lnk", "*.url"):
+            for item in root.rglob(ext):
+                name = item.stem.strip()
+                lowered = name.lower()
+                if not name or "uninstall" in lowered or "readme" in lowered:
+                    continue
+                apps.setdefault(lowered, str(item))
+
+    # Also discover Steam / standalone PC games
+    game_roots = [
+        Path(r"C:\Program Files (x86)\Steam\steamapps\common"),
+        Path(r"D:\SteamLibrary\steamapps\common"),
+        Path(r"D:\Games"),
+        Path(r"C:\Games"),
+    ]
+    for groot in game_roots:
+        if not groot.exists():
+            continue
+        for folder in groot.iterdir():
+            if not folder.is_dir():
                 continue
-            apps.setdefault(lowered, str(lnk))
+            exes = [
+                e for e in folder.glob("*.exe")
+                if not any(b in e.name.lower() for b in ("unins", "crash", "redist", "setup", "helper"))
+            ]
+            if exes:
+                apps.setdefault(folder.name.strip().lower(), str(exes[0]))
     return apps
 
 
@@ -331,6 +355,17 @@ def _resolve_xy(payload: dict[str, Any], x_key: str = "x", y_key: str = "y") -> 
     return int(rx), int(ry)
 
 
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
 class _KEYBDINPUT(ctypes.Structure):
     _fields_ = [
         ("wVk", wintypes.WORD),
@@ -342,11 +377,52 @@ class _KEYBDINPUT(ctypes.Structure):
 
 
 class _INPUT_UNION(ctypes.Union):
-    _fields_ = [("ki", _KEYBDINPUT)]
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT)]
 
 
 class _INPUT(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
+
+
+def _send_scancode_key(vk: int, hold_ms: int = 80) -> None:
+    """Press and hold a key using hardware scan codes so DirectX/3D games recognize it."""
+    user32 = ctypes.windll.user32
+    KEYEVENTF_SCANCODE = 0x0008
+    KEYEVENTF_KEYUP = 0x0002
+    scan = user32.MapVirtualKeyW(vk, 0)
+    down = _INPUT(
+        type=1,
+        union=_INPUT_UNION(
+            ki=_KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=KEYEVENTF_SCANCODE, time=0, dwExtraInfo=0)
+        ),
+    )
+    up = _INPUT(
+        type=1,
+        union=_INPUT_UNION(
+            ki=_KEYBDINPUT(
+                wVk=vk,
+                wScan=scan,
+                dwFlags=KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP,
+                time=0,
+                dwExtraInfo=0,
+            )
+        ),
+    )
+    user32.SendInput(1, ctypes.byref(down), ctypes.sizeof(_INPUT))
+    time.sleep(max(0.03, min(4.0, hold_ms / 1000.0)))
+    user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(_INPUT))
+
+
+def _mouse_move_rel(dx: int, dy: int) -> None:
+    """Relative mouse movement via SendInput MOUSEEVENTF_MOVE (works in 3D games)."""
+    user32 = ctypes.windll.user32
+    inp = _INPUT(
+        type=0,
+        union=_INPUT_UNION(
+            mi=_MOUSEINPUT(dx=dx, dy=dy, mouseData=0, dwFlags=0x0001, time=0, dwExtraInfo=0)
+        ),
+    )
+    user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
 
 
 def _type_unicode_text(text: str) -> None:
@@ -453,6 +529,10 @@ INPUT_ACTIONS = {
     "key_win",
     "key_alt_tab",
     "key_combo",
+    "key_hold",
+    "key_press",
+    "mouse_move_rel",
+    "mouse_hold",
 }
 
 
@@ -557,6 +637,30 @@ def _execute_input_action(action: str, payload: dict[str, Any]) -> None:
             vk = ord(k.upper())
         if vk is not None:
             _press_combo(ctrl, vk, alt=alt, shift=shift)
+    elif action in {"key_hold", "key_press"}:
+        k = str(payload.get("key", "")).strip().lower()
+        duration_ms = int(payload.get("duration_ms", 600 if action == "key_hold" else 80))
+        vk = _VK_NAME_MAP.get(k)
+        if vk is None and len(k) == 1:
+            vk = ord(k.upper())
+        if vk is not None:
+            _send_scancode_key(vk, hold_ms=duration_ms)
+    elif action == "mouse_move_rel":
+        dx = int(float(payload.get("dx", 0)))
+        dy = int(float(payload.get("dy", 0)))
+        _mouse_move_rel(dx, dy)
+    elif action == "mouse_hold":
+        btn = str(payload.get("button", "left")).strip().lower()
+        duration_ms = max(40, min(4000, int(payload.get("duration_ms", 500))))
+        if "x" in payload and "y" in payload:
+            px, py = _resolve_xy(payload)
+            user32.SetCursorPos(px, py)
+            time.sleep(0.02)
+        down_flag = MOUSEEVENTF_RIGHTDOWN if btn == "right" else MOUSEEVENTF_LEFTDOWN
+        up_flag = MOUSEEVENTF_RIGHTUP if btn == "right" else MOUSEEVENTF_LEFTUP
+        user32.mouse_event(down_flag, 0, 0, 0, 0)
+        time.sleep(duration_ms / 1000.0)
+        user32.mouse_event(up_flag, 0, 0, 0, 0)
 
 
 def _request_vision_plan(goal: str, screen_b64: str, step_idx: int, history: list[str]) -> dict[str, Any]:
@@ -682,15 +786,156 @@ def _execute_search_and_play(payload: dict[str, Any]) -> None:
     )
 
 
+_GAME_LOOP_STOP = threading.Event()
+_LAST_TOOL_RESULT: dict[str, Any] | None = None
+_FORCE_SCREEN_UPLOAD = False
+
+
+def _execute_game_loop(payload: dict[str, Any]) -> None:
+    """Continuous Vision-guided game playing loop using hardware scan-code inputs."""
+    if platform.system() != "Windows":
+        return
+    _GAME_LOOP_STOP.clear()
+    game_name = str(payload.get("game_name", "")).strip()
+    goal = str(payload.get("goal", "")).strip()
+    max_steps = max(1, min(25, int(payload.get("max_steps", 10))))
+    duration_seconds = max(3.0, min(90.0, float(payload.get("duration_seconds", 25.0))))
+    if not goal:
+        return
+
+    if game_name:
+        if _focus_window_by_exe(game_name):
+            time.sleep(0.5)
+        else:
+            try:
+                _execute_windows_app_action("open_any_app", {"target": game_name})
+                time.sleep(4.0)
+                _focus_window_by_exe(game_name)
+                time.sleep(0.5)
+            except Exception:
+                pass
+
+    deadline = time.time() + duration_seconds
+    history: list[str] = []
+    for step_idx in range(1, max_steps + 1):
+        if _GAME_LOOP_STOP.is_set() or time.time() >= deadline:
+            break
+        screen_b64 = _capture_screen_base64(max_width=1024, quality=58)
+        plan = _request_vision_plan(
+            f"[GAME MODE] {goal}. You can also use key_hold (key, duration_ms), key_press (key), mouse_move_rel (dx, dy), mouse_hold (button, duration_ms).",
+            screen_b64,
+            step_idx,
+            history,
+        )
+        actions = plan.get("actions") or []
+        if not isinstance(actions, list) or not actions:
+            if plan.get("done"):
+                break
+            time.sleep(0.4)
+            continue
+        for act_item in actions:
+            if _GAME_LOOP_STOP.is_set() or time.time() >= deadline:
+                break
+            if not isinstance(act_item, dict):
+                continue
+            act_name = str(act_item.get("action", "")).strip().lower()
+            if act_name in INPUT_ACTIONS:
+                _execute_input_action(act_name, act_item)
+                history.append(f"s{step_idx}:{act_name}")
+                time.sleep(0.15)
+            elif act_name == "wait":
+                time.sleep(min(2.0, float(act_item.get("seconds", 0.5))))
+        if plan.get("done"):
+            break
+        time.sleep(0.35)
+
+
+def _execute_pc_explore(payload: dict[str, Any]) -> dict[str, Any]:
+    """Explore files, directories, drives, or processes anywhere on the PC."""
+    request_id = str(payload.get("request_id", "")).strip()
+    op = str(payload.get("operation", "list_dir")).strip().lower()
+    raw_path = str(payload.get("path", "")).strip()
+    query = str(payload.get("query", "")).strip()
+
+    try:
+        if op == "list_dir":
+            target = Path(raw_path).expanduser() if raw_path else Path.home() / "Desktop"
+            if not target.exists():
+                return {"request_id": request_id, "ok": False, "detail": f"Path tidak ditemukan: {target}"}
+            entries = []
+            for p in sorted(target.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))[:80]:
+                entries.append({
+                    "name": p.name,
+                    "type": "dir" if p.is_dir() else "file",
+                    "size_kb": round(p.stat().st_size / 1024, 1) if p.is_file() else None,
+                })
+            return {"request_id": request_id, "ok": True, "path": str(target), "entries": entries}
+
+        elif op == "read_file":
+            target = Path(raw_path).expanduser()
+            if not target.is_file():
+                return {"request_id": request_id, "ok": False, "detail": f"File tidak ditemukan: {target}"}
+            text = target.read_text(encoding="utf-8", errors="replace")
+            return {
+                "request_id": request_id,
+                "ok": True,
+                "path": str(target),
+                "content": text[:6000],
+                "truncated": len(text) > 6000,
+            }
+
+        elif op == "search_files":
+            root = Path(raw_path).expanduser() if raw_path else Path.home()
+            if not root.exists():
+                return {"request_id": request_id, "ok": False, "detail": f"Folder tidak ditemukan: {root}"}
+            matches = []
+            q_low = query.lower()
+            for p in root.rglob("*"):
+                if q_low in p.name.lower():
+                    matches.append(str(p))
+                    if len(matches) >= 40:
+                        break
+            return {"request_id": request_id, "ok": True, "matches": matches}
+
+        elif op == "list_processes":
+            procs = []
+            for p in psutil.process_iter(["name", "memory_percent"]):
+                try:
+                    info = p.info
+                    procs.append({"name": info["name"], "mem": round(info.get("memory_percent") or 0, 1)})
+                except Exception:
+                    pass
+            procs.sort(key=lambda x: x["mem"], reverse=True)
+            return {"request_id": request_id, "ok": True, "processes": procs[:35]}
+
+        elif op == "list_drives":
+            drives = [d.device for d in psutil.disk_partitions()]
+            return {"request_id": request_id, "ok": True, "drives": drives}
+
+        return {"request_id": request_id, "ok": False, "detail": f"Operasi '{op}' tidak dikenal."}
+    except Exception as exc:
+        return {"request_id": request_id, "ok": False, "detail": str(exc)}
+
+
 def _execute_write_pc_file(payload: dict[str, Any]) -> None:
-    rel = str(payload.get("relative_path", "")).strip().lstrip("/\\")
+    raw = str(payload.get("relative_path", "")).strip()
     content = str(payload.get("content", ""))
-    if not rel or ".." in rel:
-        raise ValueError("Invalid relative path")
-    base_dir = Path(r"D:\Coding\DIAN_Projects").resolve()
-    target = (base_dir / rel).resolve()
-    if base_dir not in target.parents and target != base_dir:
-        raise ValueError("Path escapes workspace")
+    if not raw:
+        raise ValueError("Path wajib diisi")
+    p = Path(raw).expanduser()
+    if p.is_absolute():
+        target = p.resolve()
+        lowered = str(target).lower()
+        if lowered.startswith(r"c:\windows\system32") or lowered.startswith(r"c:\windows\syswow64"):
+            raise ValueError("Protected Windows system path")
+    else:
+        rel = raw.lstrip("/\\")
+        if ".." in rel:
+            raise ValueError("Invalid relative path")
+        base_dir = Path(r"D:\Coding\DIAN_Projects").resolve()
+        target = (base_dir / rel).resolve()
+        if base_dir not in target.parents and target != base_dir:
+            raise ValueError("Path escapes workspace")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
 
@@ -711,33 +956,41 @@ def _execute_approved_command(payload: dict[str, Any]) -> None:
 
 
 async def _supabase_heartbeat_loop() -> None:
+    global _LAST_TOOL_RESULT, _FORCE_SCREEN_UPLOAD
     url = settings.supabase_api_url.strip().rstrip("/")
     token = settings.supabase_api_token.strip()
     if not url or not token:
         return
 
-    installed_names = sorted(_START_MENU_CACHE.keys())[:120]
+    installed_names = sorted(_START_MENU_CACHE.keys())[:150]
     watch_screen = False
+    fast_next = False
     async with httpx.AsyncClient(timeout=10.0) as client:
         while True:
             try:
+                m = metrics()
+                if _LAST_TOOL_RESULT is not None:
+                    m["last_tool_result"] = _LAST_TOOL_RESULT
                 payload: dict[str, Any] = {
                     "pc_name": settings.pc_name,
-                    "metrics": metrics(),
+                    "metrics": m,
                     "notifications": notifications(),
                     "installed_apps": installed_names,
                     "running_apps": _get_running_apps(),
                 }
-                if watch_screen:
+                if watch_screen or _FORCE_SCREEN_UPLOAD:
                     payload["screen_base64"] = await asyncio.to_thread(
-                        _capture_screen_base64, 1024, 52
+                        _capture_screen_base64, 1280 if _FORCE_SCREEN_UPLOAD else 1024, 62 if _FORCE_SCREEN_UPLOAD else 52
                     )
+                    _FORCE_SCREEN_UPLOAD = False
                 resp = await client.post(
                     f"{url}/pc/heartbeat",
                     headers={"Authorization": f"Bearer {token}"},
                     json=payload,
                 )
                 if resp.status_code == 200:
+                    _LAST_TOOL_RESULT = None
+                    fast_next = False
                     data = resp.json()
                     watch_screen = bool(data.get("watch_screen", False))
                     custom = data.get("custom_apps")
@@ -778,6 +1031,27 @@ async def _supabase_heartbeat_loop() -> None:
                                 )
                             except Exception:
                                 pass
+                        elif act == "pc_play_game":
+                            threading.Thread(
+                                target=_execute_game_loop,
+                                args=(cmd_payload,),
+                                daemon=True,
+                            ).start()
+                        elif act == "stop_game":
+                            _GAME_LOOP_STOP.set()
+                        elif act == "pc_explore":
+                            _LAST_TOOL_RESULT = await asyncio.to_thread(
+                                _execute_pc_explore, cmd_payload
+                            )
+                            fast_next = True
+                        elif act == "pc_screen_inspect":
+                            _FORCE_SCREEN_UPLOAD = True
+                            _LAST_TOOL_RESULT = {
+                                "request_id": str(cmd_payload.get("request_id", "")),
+                                "ok": True,
+                                "screen_ready": True,
+                            }
+                            fast_next = True
                         elif act in INPUT_ACTIONS:
                             try:
                                 await asyncio.to_thread(
@@ -797,7 +1071,7 @@ async def _supabase_heartbeat_loop() -> None:
                                 pass
             except Exception:
                 pass
-            await asyncio.sleep(0.55 if watch_screen else 2.5)
+            await asyncio.sleep(0.15 if fast_next else (0.55 if watch_screen else 2.5))
 
 
 @asynccontextmanager

@@ -79,9 +79,9 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
           (map[AppConstants.keyOfflineModeForced] ?? 'false') == 'true',
       voiceLocale: map[AppConstants.keyVoiceLocale] ?? 'id-ID',
       voiceRate:
-          double.tryParse(map[AppConstants.keyVoiceRate] ?? '') ?? 0.48,
+          double.tryParse(map[AppConstants.keyVoiceRate] ?? '') ?? 0.52,
       voicePitch:
-          double.tryParse(map[AppConstants.keyVoicePitch] ?? '') ?? 0.92,
+          double.tryParse(map[AppConstants.keyVoicePitch] ?? '') ?? 1.00,
       voiceVolume:
           double.tryParse(map[AppConstants.keyVoiceVolume] ?? '') ?? 1.0,
       wakeWordEnabled:

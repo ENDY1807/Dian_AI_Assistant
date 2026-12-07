@@ -182,7 +182,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         .updateVoiceSettings(voiceRate: v),
                   ),
                   Text(
-                    'Voice Pitch (Male 20s): ${settings.voicePitch.toStringAsFixed(2)}',
+                    'Voice Pitch (Natural): ${settings.voicePitch.toStringAsFixed(2)}',
                     style: const TextStyle(
                         fontSize: 12, color: JarvisColors.textSecondary),
                   ),
@@ -195,6 +195,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         .read(settingsProvider.notifier)
                         .updateVoiceSettings(voicePitch: v),
                   ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: () => ref
+                          .read(settingsProvider.notifier)
+                          .updateVoiceSettings(
+                            voiceRate: 0.52,
+                            voicePitch: 1.00,
+                          ),
+                      icon: const Icon(Icons.record_voice_over, size: 16),
+                      label: const Text('Preset Suara Humanize (Natural)'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   Text(
                     'Volume: ${(settings.voiceVolume * 100).round()}%',
                     style: const TextStyle(
