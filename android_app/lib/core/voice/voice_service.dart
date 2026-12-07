@@ -255,7 +255,7 @@ class VoiceService {
         .trim();
   }
 
-  static int _scoreVoice(Map v, String langPrefix) {
+  static int _scoreMaleVoice(Map v, String langPrefix) {
     final locale = (v['locale'] ?? '').toString().toLowerCase();
     final name = (v['name'] ?? '').toString().toLowerCase();
     if (!locale.startsWith(langPrefix)) return -999;
@@ -268,17 +268,70 @@ class VoiceService {
         name.contains('studio')) {
       score += 100;
     }
+    // Strongly prefer Indonesian male voices over female voices by default
+    if (name.contains('idd') ||
+        name.contains('male') ||
+        name.contains('ardi') ||
+        name.contains('ardiansyah')) {
+      score += 60;
+    }
     if (name.contains('idc') ||
         name.contains('ide') ||
-        name.contains('idd') ||
-        name.contains('gadis') ||
-        name.contains('ardi')) {
-      score += 25;
+        name.contains('dfz') ||
+        name.contains('female') ||
+        name.contains('gadis')) {
+      score -= 30;
     }
     if (name.contains('local')) {
       score -= 40;
     }
     return score;
+  }
+
+  static String _friendlyVoiceLabel(String rawName, String locale) {
+    final lower = rawName.toLowerCase();
+    final isHd = lower.contains('network') ||
+        lower.contains('neural') ||
+        lower.contains('wavenet') ||
+        lower.contains('natural');
+    final hdTag = isHd ? 'HD' : 'Local';
+    if (lower.contains('idd') || lower.contains('ardi') || lower.contains('male')) {
+      return 'Cowok ($hdTag) • $rawName';
+    }
+    if (lower.contains('idc') ||
+        lower.contains('ide') ||
+        lower.contains('dfz') ||
+        lower.contains('gadis') ||
+        lower.contains('female')) {
+      return 'Cewek ($hdTag) • $rawName';
+    }
+    return '$locale ($hdTag) • $rawName';
+  }
+
+  Future<List<Map<String, String>>> getAvailableVoices(String voiceLocale) async {
+    try {
+      final voices = await _tts.getVoices;
+      if (voices is! List) return [];
+      final langPrefix = voiceLocale.split('-').first.toLowerCase();
+      final filtered = voices
+          .cast<Map>()
+          .where((v) =>
+              (v['locale'] ?? '').toString().toLowerCase().startsWith(langPrefix))
+          .toList()
+        ..sort((a, b) =>
+            _scoreMaleVoice(b, langPrefix).compareTo(_scoreMaleVoice(a, langPrefix)));
+      return filtered.map((v) {
+        final name = (v['name'] ?? '').toString();
+        final locale = (v['locale'] ?? '').toString();
+        return {
+          'name': name,
+          'locale': locale,
+          'label': _friendlyVoiceLabel(name, locale),
+        };
+      }).toList();
+    } catch (_) {
+      return [];
+    }
   }
 
   Future<void> speak(String text, JarvisSettings settings) async {
@@ -295,16 +348,30 @@ class VoiceService {
       if (voices is List) {
         final langPrefix =
             settings.voiceLocale.split('-').first.toLowerCase();
-        final candidates = voices
-            .cast<Map>()
-            .where((v) => _scoreVoice(v, langPrefix) > -500)
-            .toList()
-          ..sort((a, b) =>
-              _scoreVoice(b, langPrefix).compareTo(_scoreVoice(a, langPrefix)));
-        if (candidates.isNotEmpty) {
+        Map? chosen;
+        if (settings.voiceName.isNotEmpty) {
+          for (final v in voices.cast<Map>()) {
+            if ((v['name'] ?? '').toString() == settings.voiceName) {
+              chosen = v;
+              break;
+            }
+          }
+        }
+        if (chosen == null) {
+          final candidates = voices
+              .cast<Map>()
+              .where((v) => _scoreMaleVoice(v, langPrefix) > -500)
+              .toList()
+            ..sort((a, b) => _scoreMaleVoice(b, langPrefix)
+                .compareTo(_scoreMaleVoice(a, langPrefix)));
+          if (candidates.isNotEmpty) {
+            chosen = candidates.first;
+          }
+        }
+        if (chosen != null) {
           await _tts.setVoice({
-            'name': candidates.first['name'].toString(),
-            'locale': candidates.first['locale'].toString(),
+            'name': chosen['name'].toString(),
+            'locale': chosen['locale'].toString(),
           });
         }
       }

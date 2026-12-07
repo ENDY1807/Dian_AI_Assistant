@@ -71,6 +71,7 @@ Identitas kamu adalah DIAN. Pertahankan konsistensi nama, kepribadian, dan gaya 
   static const String keyReduceAnimations = 'reduce_animations';
   static const String keyOfflineModeForced = 'offline_mode_forced';
   static const String keyVoiceLocale = 'voice_locale';
+  static const String keyVoiceName = 'voice_name';
   static const String keyVoiceRate = 'voice_rate';
   static const String keyVoicePitch = 'voice_pitch';
   static const String keyVoiceVolume = 'voice_volume';

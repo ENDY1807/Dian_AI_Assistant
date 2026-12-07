@@ -817,12 +817,35 @@ def _execute_game_loop(payload: dict[str, Any]) -> None:
 
     deadline = time.time() + duration_seconds
     history: list[str] = []
+
+    # Step 0: Analyze the active game screen first so AI understands the genre, HUD, and controls
+    init_screen = _capture_screen_base64(max_width=1024, quality=60)
+    analysis_plan = _request_vision_plan(
+        f"[ANALYZE GAME] Identify what game and mode is on screen right now (e.g. Roblox obby/tycoon/simulator/battle, menu, or gameplay), describe the visible targets/obstacles/HUD buttons, and state the best controls (WASD, Space, E, Click, mouse_move_rel). User goal: {goal}. Put your concise game analysis in 'reason' and optionally return initial actions.",
+        init_screen,
+        0,
+        history,
+    )
+    game_analysis = str(analysis_plan.get("reason", "")).strip()
+    if game_analysis:
+        history.append(f"analysis: {game_analysis[:180]}")
+
+    for act_item in (analysis_plan.get("actions") or []):
+        if _GAME_LOOP_STOP.is_set() or time.time() >= deadline:
+            break
+        if isinstance(act_item, dict):
+            act_name = str(act_item.get("action", "")).strip().lower()
+            if act_name in INPUT_ACTIONS:
+                _execute_input_action(act_name, act_item)
+                history.append(f"s0:{act_name}")
+                time.sleep(0.15)
+
     for step_idx in range(1, max_steps + 1):
         if _GAME_LOOP_STOP.is_set() or time.time() >= deadline:
             break
         screen_b64 = _capture_screen_base64(max_width=1024, quality=58)
         plan = _request_vision_plan(
-            f"[GAME MODE] {goal}. You can also use key_hold (key, duration_ms), key_press (key), mouse_move_rel (dx, dy), mouse_hold (button, duration_ms).",
+            f"[GAME MODE] Game Analysis: {game_analysis or 'Active PC game'}. Goal: {goal}. Use key_hold (key, duration_ms), key_press (key), mouse_move_rel (dx, dy), mouse_hold (button, duration_ms), click (x, y).",
             screen_b64,
             step_idx,
             history,

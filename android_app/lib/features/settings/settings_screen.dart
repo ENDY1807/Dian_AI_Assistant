@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/jarvis_theme.dart';
+import '../../core/voice/voice_service.dart';
 import '../../core/widgets/jarvis_widgets.dart';
 import '../home/home_status_provider.dart';
 import 'settings_provider.dart';
@@ -16,6 +17,18 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _weatherCityCtrl = TextEditingController();
   bool _hydrated = false;
+  List<Map<String, String>> _voices = const [];
+  String _loadedLocale = '';
+
+  void _ensureVoicesLoaded(String locale) {
+    if (_loadedLocale == locale) return;
+    _loadedLocale = locale;
+    ref.read(voiceServiceProvider).getAvailableVoices(locale).then((list) {
+      if (mounted) {
+        setState(() => _voices = list);
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -162,9 +175,114 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       if (v != null) {
                         ref
                             .read(settingsProvider.notifier)
-                            .updateVoiceSettings(voiceLocale: v);
+                            .updateVoiceSettings(voiceLocale: v, voiceName: '');
+                        _ensureVoicesLoaded(v);
                       }
                     },
+                  ),
+                  const SizedBox(height: 10),
+                  Builder(builder: (context) {
+                    _ensureVoicesLoaded(settings.voiceLocale);
+                    final hasSelected = _voices
+                        .any((v) => v['name'] == settings.voiceName);
+                    final currentVoice =
+                        hasSelected ? settings.voiceName : '';
+                    return DropdownButtonFormField<String>(
+                      initialValue: currentVoice,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Pilihan Voice AI',
+                      ),
+                      items: [
+                        const DropdownMenuItem(
+                          value: '',
+                          child: Text('Auto Cowok HD (Default)'),
+                        ),
+                        ..._voices.map(
+                          (v) => DropdownMenuItem(
+                            value: v['name'] ?? '',
+                            child: Text(
+                              v['label'] ?? v['name'] ?? '',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          ref
+                              .read(settingsProvider.notifier)
+                              .updateVoiceSettings(voiceName: v);
+                        }
+                      },
+                    );
+                  }),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ActionChip(
+                        label: const Text('Cowok Santai'),
+                        onPressed: () {
+                          final male = _voices.firstWhere(
+                            (v) =>
+                                (v['label'] ?? '').startsWith('Cowok'),
+                            orElse: () => const {'name': ''},
+                          );
+                          ref
+                              .read(settingsProvider.notifier)
+                              .updateVoiceSettings(
+                                voiceName: male['name'] ?? '',
+                                voiceRate: 0.52,
+                                voicePitch: 0.98,
+                              );
+                        },
+                      ),
+                      ActionChip(
+                        label: const Text('Cowok Berat'),
+                        onPressed: () {
+                          final male = _voices.firstWhere(
+                            (v) =>
+                                (v['label'] ?? '').startsWith('Cowok'),
+                            orElse: () => const {'name': ''},
+                          );
+                          ref
+                              .read(settingsProvider.notifier)
+                              .updateVoiceSettings(
+                                voiceName: male['name'] ?? '',
+                                voiceRate: 0.50,
+                                voicePitch: 0.88,
+                              );
+                        },
+                      ),
+                      ActionChip(
+                        label: const Text('Cewek Natural'),
+                        onPressed: () {
+                          final female = _voices.firstWhere(
+                            (v) =>
+                                (v['label'] ?? '').startsWith('Cewek'),
+                            orElse: () => const {'name': ''},
+                          );
+                          ref
+                              .read(settingsProvider.notifier)
+                              .updateVoiceSettings(
+                                voiceName: female['name'] ?? '',
+                                voiceRate: 0.52,
+                                voicePitch: 1.02,
+                              );
+                        },
+                      ),
+                      ActionChip(
+                        label: const Text('Cepat & Ringkas'),
+                        onPressed: () => ref
+                            .read(settingsProvider.notifier)
+                            .updateVoiceSettings(
+                              voiceRate: 0.58,
+                              voicePitch: 1.00,
+                            ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 10),
                   Text(
@@ -182,7 +300,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         .updateVoiceSettings(voiceRate: v),
                   ),
                   Text(
-                    'Voice Pitch (Natural): ${settings.voicePitch.toStringAsFixed(2)}',
+                    'Voice Pitch: ${settings.voicePitch.toStringAsFixed(2)}',
                     style: const TextStyle(
                         fontSize: 12, color: JarvisColors.textSecondary),
                   ),
@@ -198,14 +316,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: OutlinedButton.icon(
-                      onPressed: () => ref
-                          .read(settingsProvider.notifier)
-                          .updateVoiceSettings(
-                            voiceRate: 0.52,
-                            voicePitch: 1.00,
+                      onPressed: () => ref.read(voiceServiceProvider).speak(
+                            'Halo Endy, ini tes suara DIAN. Semua sistem PC dan game siap dijalankan.',
+                            settings,
                           ),
-                      icon: const Icon(Icons.record_voice_over, size: 16),
-                      label: const Text('Preset Suara Humanize (Natural)'),
+                      icon: const Icon(Icons.volume_up, size: 16),
+                      label: const Text('Tes Suara AI'),
                     ),
                   ),
                   const SizedBox(height: 8),

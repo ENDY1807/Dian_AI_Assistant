@@ -10,8 +10,9 @@ class JarvisSettings {
     this.reduceAnimations = false,
     this.offlineModeForced = false,
     this.voiceLocale = 'id-ID',
+    this.voiceName = '',
     this.voiceRate = 0.52,
-    this.voicePitch = 1.00,
+    this.voicePitch = 0.98,
     this.voiceVolume = 1.0,
     this.wakeWordEnabled = false,
     this.alwaysListen = true,
@@ -30,6 +31,7 @@ class JarvisSettings {
   final bool reduceAnimations;
   final bool offlineModeForced;
   final String voiceLocale;
+  final String voiceName;
   final double voiceRate;
   final double voicePitch;
   final double voiceVolume;
@@ -51,6 +53,7 @@ class JarvisSettings {
     bool? reduceAnimations,
     bool? offlineModeForced,
     String? voiceLocale,
+    String? voiceName,
     double? voiceRate,
     double? voicePitch,
     double? voiceVolume,
@@ -71,6 +74,7 @@ class JarvisSettings {
       reduceAnimations: reduceAnimations ?? this.reduceAnimations,
       offlineModeForced: offlineModeForced ?? this.offlineModeForced,
       voiceLocale: voiceLocale ?? this.voiceLocale,
+      voiceName: voiceName ?? this.voiceName,
       voiceRate: voiceRate ?? this.voiceRate,
       voicePitch: voicePitch ?? this.voicePitch,
       voiceVolume: voiceVolume ?? this.voiceVolume,

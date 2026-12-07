@@ -78,10 +78,11 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
       offlineModeForced:
           (map[AppConstants.keyOfflineModeForced] ?? 'false') == 'true',
       voiceLocale: map[AppConstants.keyVoiceLocale] ?? 'id-ID',
+      voiceName: map[AppConstants.keyVoiceName] ?? '',
       voiceRate:
           double.tryParse(map[AppConstants.keyVoiceRate] ?? '') ?? 0.52,
       voicePitch:
-          double.tryParse(map[AppConstants.keyVoicePitch] ?? '') ?? 1.00,
+          double.tryParse(map[AppConstants.keyVoicePitch] ?? '') ?? 0.98,
       voiceVolume:
           double.tryParse(map[AppConstants.keyVoiceVolume] ?? '') ?? 1.0,
       wakeWordEnabled:
@@ -185,6 +186,7 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
 
   Future<void> updateVoiceSettings({
     String? voiceLocale,
+    String? voiceName,
     double? voiceRate,
     double? voicePitch,
     double? voiceVolume,
@@ -195,6 +197,9 @@ class SettingsNotifier extends AsyncNotifier<JarvisSettings> {
     final db = ref.read(localDatabaseProvider);
     if (voiceLocale != null) {
       await db.setSetting(AppConstants.keyVoiceLocale, voiceLocale);
+    }
+    if (voiceName != null) {
+      await db.setSetting(AppConstants.keyVoiceName, voiceName);
     }
     if (voiceRate != null) {
       await db.setSetting(AppConstants.keyVoiceRate, voiceRate.toStringAsFixed(2));
