@@ -1823,7 +1823,7 @@ Available actions:
 - {"action": "click", "x": 0.5, "y": 0.5}
 - {"action": "double_click", "x": 0.5, "y": 0.5}
 - {"action": "right_click", "x": 0.5, "y": 0.5}
-- {"action": "type_text", "text": "..."}
+- {"action": "type_text", "text": "...", "scancode": true, "delay_ms": 22}
 - {"action": "key_enter"}
 - {"action": "key_escape"}
 - {"action": "key_tab"}

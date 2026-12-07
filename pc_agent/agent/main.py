@@ -425,17 +425,31 @@ def _mouse_move_rel(dx: int, dy: int) -> None:
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
 
 
-def _type_unicode_text(text: str) -> None:
-    """Type arbitrary Unicode text reliably using Windows SendInput KEYEVENTF_UNICODE."""
+def _type_unicode_text(
+    text: str,
+    delay_ms: int = 12,
+    use_scancode: bool = False,
+) -> None:
+    """Type text reliably using hardware scan codes (for games) or KEYEVENTF_UNICODE."""
     if not text:
         return
     user32 = ctypes.windll.user32
     KEYEVENTF_UNICODE = 0x0004
     KEYEVENTF_KEYUP = 0x0002
+    delay_s = max(0.005, min(0.25, delay_ms / 1000.0))
+
     for ch in text:
         if ch == "\n":
-            _press_combo(False, 0x0D)
+            _send_scancode_key(0x0D, hold_ms=18) if use_scancode else _press_combo(False, 0x0D)
+            time.sleep(delay_s)
             continue
+
+        if use_scancode and ("a" <= ch <= "z" or "0" <= ch <= "9" or ch == " "):
+            vk = 0x20 if ch == " " else ord(ch.upper())
+            _send_scancode_key(vk, hold_ms=16)
+            time.sleep(delay_s)
+            continue
+
         code = ord(ch)
         down = _INPUT(
             type=1,
@@ -457,7 +471,7 @@ def _type_unicode_text(text: str) -> None:
         )
         arr = (_INPUT * 2)(down, up)
         user32.SendInput(2, arr, ctypes.sizeof(_INPUT))
-        time.sleep(0.012)
+        time.sleep(delay_s)
 
 
 def _press_combo(ctrl: bool, vk_key: int, alt: bool = False, shift: bool = False) -> None:
@@ -600,7 +614,11 @@ def _execute_input_action(action: str, payload: dict[str, Any]) -> None:
         time.sleep(0.03)
         user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
     elif action == "type_text":
-        _type_unicode_text(str(payload.get("text", "")))
+        _type_unicode_text(
+            str(payload.get("text", "")),
+            delay_ms=int(payload.get("delay_ms", 12)),
+            use_scancode=bool(payload.get("scancode", False)),
+        )
     elif action == "key_enter":
         _press_combo(False, 0x0D)
     elif action == "key_backspace":
@@ -845,7 +863,9 @@ def _execute_game_loop(payload: dict[str, Any]) -> None:
             break
         screen_b64 = _capture_screen_base64(max_width=1024, quality=58)
         plan = _request_vision_plan(
-            f"[GAME MODE] Game Analysis: {game_analysis or 'Active PC game'}. Goal: {goal}. Use key_hold (key, duration_ms), key_press (key), mouse_move_rel (dx, dy), mouse_hold (button, duration_ms), click (x, y).",
+            f"[GAME MODE] Game Analysis: {game_analysis or 'Active PC game'}. Goal: {goal}. "
+            f"For typing games (Monkeytype, TypeRacer, Word Bomb, Roblox typing), read the exact active/next words on screen and emit {{\"action\": \"type_text\", \"text\": \"<exact text>\", \"scancode\": true, \"delay_ms\": 22}} (plus key_enter if needed). "
+            f"For action/3D games, use key_hold (key, duration_ms), key_press (key), mouse_move_rel (dx, dy), mouse_hold (button, duration_ms), click (x, y).",
             screen_b64,
             step_idx,
             history,
