@@ -1780,6 +1780,10 @@ Deno.serve(async (req: Request) => {
       "key_win",
       "key_alt_tab",
       "key_combo",
+      "key_hold",
+      "key_press",
+      "mouse_move_rel",
+      "mouse_hold",
     ];
     if (!allowed.includes(action)) {
       return jsonResponse({ detail: "Input action not allowed." }, 400);
