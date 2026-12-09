@@ -22,6 +22,7 @@ from dotenv import dotenv_values
 import edge_tts
 import httpx
 import numpy as np
+import psutil
 import pygame
 import pyttsx3
 import sounddevice as sd
@@ -171,13 +172,15 @@ class JarvisHudApp:
         self.root.title("DIAN JARVIS")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.attributes("-alpha", 0.92)
-        self.root.configure(bg="#070B12")
+        self.root.attributes("-alpha", 0.94)
+        self.root.configure(bg="#050810")
 
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
-        win_w, win_h = 330, 152
-        self.root.geometry(f"{win_w}x{win_h}+{sw - win_w - 22}+{sh - win_h - 58}")
+        self.sw = self.root.winfo_screenwidth()
+        self.sh = self.root.winfo_screenheight()
+        self.fullscreen_mode = True
+        self.root.geometry(f"{self.sw}x{self.sh}+0+0")
+        self.root.bind("<Escape>", lambda _e: self.hide_hud())
+        self.root.bind("<F11>", lambda _e: self._toggle_fullscreen())
 
         self._drag_x = 0
         self._drag_y = 0
@@ -205,29 +208,30 @@ class JarvisHudApp:
         self._build_ui()
         self._animate()
         self._poll_ui_queue()
+        self._update_telemetry()
 
     def _build_ui(self) -> None:
-        border = tk.Frame(
+        self.border = tk.Frame(
             self.root,
-            bg="#070B12",
+            bg="#050810",
             highlightbackground="#00E5FF",
-            highlightthickness=1,
+            highlightthickness=2,
         )
-        border.pack(fill="both", expand=True)
+        self.border.pack(fill="both", expand=True)
 
-        header = tk.Frame(border, bg="#0B1220", height=26)
+        header = tk.Frame(self.border, bg="#09101D", height=36)
         header.pack(fill="x")
         header.bind("<Button-1>", self._start_drag)
         header.bind("<B1-Motion>", self._on_drag)
 
         title = tk.Label(
             header,
-            text="  DIAN • JARVIS PC",
+            text=f"  DIAN • J.A.R.V.I.S SYSTEM  |  {PC_NAME.upper()}",
             fg="#00E5FF",
-            bg="#0B1220",
-            font=("Segoe UI", 9, "bold"),
+            bg="#09101D",
+            font=("Segoe UI", 11, "bold"),
         )
-        title.pack(side="left", pady=3)
+        title.pack(side="left", pady=6)
         title.bind("<Button-1>", self._start_drag)
         title.bind("<B1-Motion>", self._on_drag)
 
@@ -235,13 +239,13 @@ class JarvisHudApp:
             header,
             text="✕",
             fg="#94A3B8",
-            bg="#0B1220",
+            bg="#09101D",
             activebackground="#1E293B",
             activeforeground="#FFFFFF",
             bd=0,
             command=self._shutdown,
-            font=("Segoe UI", 9, "bold"),
-            padx=8,
+            font=("Segoe UI", 11, "bold"),
+            padx=12,
         )
         btn_close.pack(side="right")
 
@@ -249,106 +253,125 @@ class JarvisHudApp:
             header,
             text="—",
             fg="#94A3B8",
-            bg="#0B1220",
+            bg="#09101D",
             activebackground="#1E293B",
             activeforeground="#FFFFFF",
             bd=0,
             command=self.hide_hud,
-            font=("Segoe UI", 9, "bold"),
-            padx=6,
+            font=("Segoe UI", 11, "bold"),
+            padx=10,
         )
         btn_hide.pack(side="right")
+
+        self.fs_btn = tk.Button(
+            header,
+            text="Mode Mini",
+            fg="#38BDF8",
+            bg="#09101D",
+            activebackground="#1E293B",
+            bd=0,
+            command=self._toggle_fullscreen,
+            font=("Segoe UI", 9, "bold"),
+            padx=10,
+        )
+        self.fs_btn.pack(side="right")
 
         self.pin_btn = tk.Button(
             header,
             text="Auto",
             fg="#00E5FF",
-            bg="#0B1220",
+            bg="#09101D",
             activebackground="#1E293B",
             bd=0,
             command=self._toggle_pin,
-            font=("Segoe UI", 8),
-            padx=6,
+            font=("Segoe UI", 9),
+            padx=8,
         )
         self.pin_btn.pack(side="right")
 
-        body = tk.Frame(border, bg="#070B12")
-        body.pack(fill="both", expand=True, padx=10, pady=6)
+        self.telemetry_lbl = tk.Label(
+            header,
+            text="ONLINE",
+            fg="#22C55E",
+            bg="#09101D",
+            font=("Consolas", 10, "bold"),
+        )
+        self.telemetry_lbl.pack(side="right", padx=12)
+
+        body = tk.Frame(self.border, bg="#050810")
+        body.pack(fill="both", expand=True, padx=24, pady=12)
 
         self.canvas = tk.Canvas(
-            body, width=74, height=74, bg="#070B12", highlightthickness=0
+            body, width=280, height=280, bg="#050810", highlightthickness=0
         )
-        self.canvas.pack(side="left", padx=(0, 10))
+        self.canvas.pack(pady=(24, 16))
         self.canvas.bind("<Button-1>", lambda _e: self.force_listen.set())
 
-        right = tk.Frame(body, bg="#070B12")
-        right.pack(side="left", fill="both", expand=True)
-
         self.status_lbl = tk.Label(
-            right,
-            text="STANDBY • Bilang 'Dian'",
+            body,
+            text="STANDBY • Bilang 'Halo Dian'",
             fg="#00E5FF",
-            bg="#070B12",
-            anchor="w",
-            font=("Segoe UI", 9, "bold"),
+            bg="#050810",
+            font=("Segoe UI", 18, "bold"),
         )
-        self.status_lbl.pack(fill="x")
+        self.status_lbl.pack(pady=(4, 10))
 
         self.subtitle_lbl = tk.Label(
-            right,
+            body,
             text="Siap mendengar perintah...",
             fg="#E2E8F0",
-            bg="#070B12",
-            anchor="nw",
-            justify="left",
-            wraplength=215,
-            height=3,
-            font=("Segoe UI", 8),
+            bg="#050810",
+            justify="center",
+            wraplength=760,
+            font=("Segoe UI", 14),
         )
-        self.subtitle_lbl.pack(fill="both", expand=True, pady=(3, 4))
+        self.subtitle_lbl.pack(fill="x", padx=40, pady=(4, 12))
 
-        controls = tk.Frame(border, bg="#070B12")
-        controls.pack(fill="x", padx=10, pady=(0, 7))
+        controls = tk.Frame(self.border, bg="#050810")
+        controls.pack(fill="x", padx=24, pady=(0, 20))
+
+        btn_wrap = tk.Frame(controls, bg="#050810")
+        btn_wrap.pack()
 
         self.mute_btn = tk.Button(
-            controls,
+            btn_wrap,
             text="Mic: ON",
-            fg="#070B12",
+            fg="#050810",
             bg="#00E5FF",
             bd=0,
-            font=("Segoe UI", 8, "bold"),
-            padx=10,
-            pady=2,
+            font=("Segoe UI", 10, "bold"),
+            padx=16,
+            pady=6,
             command=self._toggle_mute,
         )
-        self.mute_btn.pack(side="left")
+        self.mute_btn.pack(side="left", padx=6)
 
         talk_btn = tk.Button(
-            controls,
-            text="Bicara",
+            btn_wrap,
+            text="Bicara Sekarang",
             fg="#E2E8F0",
             bg="#1E293B",
             bd=0,
-            font=("Segoe UI", 8),
-            padx=8,
-            pady=2,
+            font=("Segoe UI", 10, "bold"),
+            padx=16,
+            pady=6,
             command=lambda: self.force_listen.set(),
         )
         talk_btn.pack(side="left", padx=6)
 
-        mic_name = self.mics[0][1][:14] if self.mics else "Default"
+        mic_name = self.mics[0][1][:18] if self.mics else "Default"
         self.mic_pick_btn = tk.Button(
-            controls,
+            btn_wrap,
             text=f"Mic: {mic_name}",
             fg="#94A3B8",
             bg="#0F172A",
             bd=0,
-            font=("Segoe UI", 8),
-            padx=6,
-            pady=2,
+            font=("Segoe UI", 10),
+            padx=14,
+            pady=6,
             command=self._cycle_mic,
         )
-        self.mic_pick_btn.pack(side="right")
+        self.mic_pick_btn.pack(side="left", padx=6)
 
     def _start_drag(self, event: tk.Event) -> None:
         self._drag_x = event.x
@@ -383,6 +406,35 @@ class JarvisHudApp:
             text="Pinned" if self.pin_hud else "Auto",
             fg="#22C55E" if self.pin_hud else "#00E5FF",
         )
+
+    def _toggle_fullscreen(self) -> None:
+        self.fullscreen_mode = not self.fullscreen_mode
+        if self.fullscreen_mode:
+            self.root.geometry(f"{self.sw}x{self.sh}+0+0")
+            self.canvas.configure(width=280, height=280)
+            self.status_lbl.configure(font=("Segoe UI", 18, "bold"))
+            self.subtitle_lbl.configure(font=("Segoe UI", 14), wraplength=760)
+            self.fs_btn.configure(text="Mode Mini")
+        else:
+            w, h = 420, 260
+            self.root.geometry(f"{w}x{h}+{self.sw - w - 22}+{self.sh - h - 58}")
+            self.canvas.configure(width=110, height=110)
+            self.status_lbl.configure(font=("Segoe UI", 11, "bold"))
+            self.subtitle_lbl.configure(font=("Segoe UI", 9), wraplength=360)
+            self.fs_btn.configure(text="Full Screen")
+
+    def _update_telemetry(self) -> None:
+        try:
+            cpu = psutil.cpu_percent(interval=None)
+            ram = psutil.virtual_memory().percent
+            now_s = datetime.now().strftime("%H:%M:%S")
+            self.telemetry_lbl.configure(
+                text=f"CPU {cpu:.0f}%  |  RAM {ram:.0f}%  |  {now_s}"
+            )
+        except Exception:
+            pass
+        if not self.stop_event.is_set():
+            self.root.after(1500, self._update_telemetry)
 
     def show_hud(self) -> None:
         self._last_active_ts = time.time()
@@ -446,10 +498,12 @@ class JarvisHudApp:
 
     def _animate(self) -> None:
         self.canvas.delete("all")
-        cx, cy = 37, 37
+        size = 280 if self.fullscreen_mode else 110
+        cx = cy = size / 2.0
+        scale = size / 280.0
         speed = 0.25 if self.state in ("LISTENING", "SPEAKING", "THINKING") else 0.08
         self._phase += speed
-        pulse = math.sin(self._phase) * (5 if self.state != "STANDBY" else 2)
+        pulse = math.sin(self._phase) * (10 if self.state != "STANDBY" else 4) * scale
 
         ring_color = {
             "STANDBY": "#00E5FF",
@@ -459,25 +513,41 @@ class JarvisHudApp:
             "MUTED": "#475569",
         }.get(self.state, "#00E5FF")
 
-        r1 = 28 + pulse * 0.4
-        r2 = 18 - pulse * 0.3
+        r_outer = 118 * scale + pulse * 0.45
+        r_mid = 88 * scale - pulse * 0.3
+        r_inner = 56 * scale + pulse * 0.25
+
         self.canvas.create_oval(
-            cx - r1, cy - r1, cx + r1, cy + r1, outline=ring_color, width=2
+            cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer,
+            outline=ring_color, width=max(2, int(3 * scale))
         )
         self.canvas.create_oval(
-            cx - r2, cy - r2, cx + r2, cy + r2, outline=ring_color, width=2
+            cx - r_mid, cy - r_mid, cx + r_mid, cy + r_mid,
+            outline="#0EA5E9", width=max(1, int(2 * scale))
         )
-        start_deg = (self._phase * 45) % 360
-        self.canvas.create_arc(
-            cx - 23,
-            cy - 23,
-            cx + 23,
-            cy + 23,
-            start=start_deg,
-            extent=110,
-            style="arc",
-            outline="#E0F2FE",
-            width=2,
+        self.canvas.create_oval(
+            cx - r_inner, cy - r_inner, cx + r_inner, cy + r_inner,
+            outline=ring_color, width=max(2, int(3 * scale))
+        )
+        deg1 = (self._phase * 48) % 360
+        deg2 = (-self._phase * 65) % 360
+        for off in (0, 120, 240):
+            self.canvas.create_arc(
+                cx - 104 * scale, cy - 104 * scale,
+                cx + 104 * scale, cy + 104 * scale,
+                start=(deg1 + off) % 360, extent=72, style="arc",
+                outline="#E0F2FE", width=max(2, int(4 * scale)),
+            )
+        for off in (0, 180):
+            self.canvas.create_arc(
+                cx - 72 * scale, cy - 72 * scale,
+                cx + 72 * scale, cy + 72 * scale,
+                start=(deg2 + off) % 360, extent=110, style="arc",
+                outline=ring_color, width=max(2, int(3 * scale)),
+            )
+        self.canvas.create_text(
+            cx, cy, text="DIAN", fill="#E0F2FE",
+            font=("Segoe UI", max(10, int(20 * scale)), "bold"),
         )
         if not self.stop_event.is_set():
             self.root.after(45, self._animate)
