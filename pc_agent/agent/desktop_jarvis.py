@@ -721,18 +721,42 @@ def _acquire_single_instance() -> bool:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         sock.bind(("127.0.0.1", 48765))
-        sock.listen(1)
+        sock.listen(4)
         _INSTANCE_LOCK_SOCK = sock
         return True
     except OSError:
+        try:
+            with socket.create_connection(("127.0.0.1", 48765), timeout=1.5) as client:
+                client.sendall(b"SHOW")
+        except Exception:
+            pass
         return False
+
+
+def _listen_ipc_wake(app: JarvisHudApp) -> None:
+    if _INSTANCE_LOCK_SOCK is None:
+        return
+    _INSTANCE_LOCK_SOCK.settimeout(1.0)
+    while not app.stop_event.is_set():
+        try:
+            conn, _ = _INSTANCE_LOCK_SOCK.accept()
+            with conn:
+                data = conn.recv(64)
+                if b"SHOW" in data:
+                    app.show_hud()
+        except TimeoutError:
+            continue
+        except Exception:
+            break
 
 
 def main() -> None:
     if not _acquire_single_instance():
-        _log("Already running; skipping duplicate launch.")
+        print("DIAN JARVIS sudah aktif di latar belakang — menampilkan GUI...")
+        _log("Already running; sent SHOW signal to existing instance.")
         return
     app = JarvisHudApp()
+    threading.Thread(target=_listen_ipc_wake, args=(app,), daemon=True).start()
     app.run()
 
 
