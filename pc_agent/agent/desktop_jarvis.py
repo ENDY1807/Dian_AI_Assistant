@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import socket
 import sys
 import tempfile
 import threading
@@ -33,7 +34,7 @@ SUPABASE_API_URL = str(ENV.get("SUPABASE_API_URL", "")).strip().rstrip("/")
 SUPABASE_API_TOKEN = str(ENV.get("SUPABASE_API_TOKEN", "")).strip()
 PC_NAME = str(ENV.get("PC_NAME", "Dell OptiPlex 3080")).strip()
 
-WAKE_WORDS = ("dian", "jarvis", "hey dian", "halo dian", "ok dian")
+WAKE_WORDS = ("dian", "jarvis", "hey dian", "halo dian", "hai dian", "ok dian")
 TTS_VOICE = "id-ID-ArdiNeural"
 
 
@@ -187,8 +188,12 @@ class JarvisHudApp:
         self.speaker = NeuralSpeaker()
         self.conversation_id: str | None = None
         self.active_until = 0.0
+        self.pin_hud = False
+        self.hud_visible = True
+        self._last_active_ts = time.time()
         self._phase = 0.0
         self._ui_queue: queue.Queue[tuple[str, str, str]] = queue.Queue()
+        self._vis_queue: queue.Queue[bool] = queue.Queue()
         self.mics = _list_real_mics()
         self.mic_pos = 0
         self.mic_switch_event = threading.Event()
@@ -239,6 +244,33 @@ class JarvisHudApp:
             padx=8,
         )
         btn_close.pack(side="right")
+
+        btn_hide = tk.Button(
+            header,
+            text="—",
+            fg="#94A3B8",
+            bg="#0B1220",
+            activebackground="#1E293B",
+            activeforeground="#FFFFFF",
+            bd=0,
+            command=self.hide_hud,
+            font=("Segoe UI", 9, "bold"),
+            padx=6,
+        )
+        btn_hide.pack(side="right")
+
+        self.pin_btn = tk.Button(
+            header,
+            text="Auto",
+            fg="#00E5FF",
+            bg="#0B1220",
+            activebackground="#1E293B",
+            bd=0,
+            command=self._toggle_pin,
+            font=("Segoe UI", 8),
+            padx=6,
+        )
+        self.pin_btn.pack(side="right")
 
         body = tk.Frame(border, bg="#070B12")
         body.pack(fill="both", expand=True, padx=10, pady=6)
@@ -345,10 +377,46 @@ class JarvisHudApp:
             self.mute_btn.configure(text="Mic: ON", bg="#00E5FF", fg="#070B12")
             self.set_ui("STANDBY", "Siap mendengar 'Dian'...")
 
+    def _toggle_pin(self) -> None:
+        self.pin_hud = not self.pin_hud
+        self.pin_btn.configure(
+            text="Pinned" if self.pin_hud else "Auto",
+            fg="#22C55E" if self.pin_hud else "#00E5FF",
+        )
+
+    def show_hud(self) -> None:
+        self._last_active_ts = time.time()
+        self._vis_queue.put(True)
+
+    def hide_hud(self) -> None:
+        self._vis_queue.put(False)
+
     def set_ui(self, state: str, subtitle: str = "", label: str = "") -> None:
+        if state in ("THINKING", "SPEAKING"):
+            self._last_active_ts = time.time()
         self._ui_queue.put((state, subtitle, label))
 
     def _poll_ui_queue(self) -> None:
+        try:
+            while True:
+                vis = self._vis_queue.get_nowait()
+                if vis and not self.hud_visible:
+                    self.root.deiconify()
+                    self.root.lift()
+                    self.hud_visible = True
+                elif not vis and self.hud_visible:
+                    self.root.withdraw()
+                    self.hud_visible = False
+        except queue.Empty:
+            pass
+        if (
+            self.hud_visible
+            and not self.pin_hud
+            and self.state == "STANDBY"
+            and (time.time() - self._last_active_ts) > 35.0
+        ):
+            self.root.withdraw()
+            self.hud_visible = False
         try:
             while True:
                 st, sub, lbl = self._ui_queue.get_nowait()
@@ -536,14 +604,21 @@ class JarvisHudApp:
                     continue
 
                 # Strip wake word prefix cleanly
+                self.show_hud()
                 cleaned = text
-                for w in ("hey dian", "halo dian", "ok dian", "dian", "jarvis"):
+                for w in ("hey dian", "halo dian", "hai dian", "ok dian", "dian", "jarvis"):
                     cleaned = re.sub(rf"^\s*{w}[,\s]*", "", cleaned, flags=re.IGNORECASE).strip()
                 if not cleaned:
                     self.active_until = time.time() + 20.0
                     self.set_ui("SPEAKING", "Ya, ada apa Endy?")
                     self.speaker.speak("Ya, ada apa Endy?")
                     self.set_ui("STANDBY", "Silakan lanjutkan perintah...")
+                    continue
+
+                if any(k in lower for k in ("sembunyikan", "tutup gui", "minimize")):
+                    self.set_ui("STANDBY", "HUD disembunyikan.")
+                    self.speaker.speak("Siap, gw standby di latar belakang.")
+                    self.hide_hud()
                     continue
 
                 if any(k in lower for k in ("jangan dengar", "mute mic", "diam dulu")):
@@ -568,7 +643,25 @@ class JarvisHudApp:
         self.root.mainloop()
 
 
+_INSTANCE_LOCK_SOCK: socket.socket | None = None
+
+
+def _acquire_single_instance() -> bool:
+    global _INSTANCE_LOCK_SOCK
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", 48765))
+        sock.listen(1)
+        _INSTANCE_LOCK_SOCK = sock
+        return True
+    except OSError:
+        return False
+
+
 def main() -> None:
+    if not _acquire_single_instance():
+        _log("Already running; skipping duplicate launch.")
+        return
     app = JarvisHudApp()
     app.run()
 
