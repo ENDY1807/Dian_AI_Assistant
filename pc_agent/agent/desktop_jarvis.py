@@ -444,7 +444,7 @@ class JarvisHudApp:
         self._vis_queue.put(False)
 
     def set_ui(self, state: str, subtitle: str = "", label: str = "") -> None:
-        if state in ("THINKING", "SPEAKING"):
+        if state in ("LISTENING", "THINKING", "SPEAKING"):
             self._last_active_ts = time.time()
         self._ui_queue.put((state, subtitle, label))
 
@@ -465,7 +465,7 @@ class JarvisHudApp:
             self.hud_visible
             and not self.pin_hud
             and self.state == "STANDBY"
-            and (time.time() - self._last_active_ts) > 35.0
+            and (time.time() - self._last_active_ts) > 180.0
         ):
             self.root.withdraw()
             self.hud_visible = False
@@ -637,6 +637,7 @@ class JarvisHudApp:
 
     def _voice_loop(self) -> None:
         recognizer = sr.Recognizer()
+        recognizer.operation_timeout = 8
         # Startup JARVIS greeting
         greeting = _greeting_text()
         self.set_ui("SPEAKING", greeting)
@@ -679,19 +680,19 @@ class JarvisHudApp:
                 for w in ("hey dian", "halo dian", "hai dian", "ok dian", "dian", "jarvis"):
                     cleaned = re.sub(rf"^\s*{w}[,\s]*", "", cleaned, flags=re.IGNORECASE).strip()
                 if not cleaned:
-                    self.active_until = time.time() + 20.0
+                    self.active_until = time.time() + 45.0
                     self.set_ui("SPEAKING", "Ya, ada apa Endy?")
                     self.speaker.speak("Ya, ada apa Endy?")
                     self.set_ui("STANDBY", "Silakan lanjutkan perintah...")
                     continue
 
-                if any(k in lower for k in ("sembunyikan", "tutup gui", "minimize")):
+                if any(k in lower for k in ("sembunyikan gui", "tutup gui", "dian sembunyikan", "minimize dian")):
                     self.set_ui("STANDBY", "HUD disembunyikan.")
                     self.speaker.speak("Siap, gw standby di latar belakang.")
                     self.hide_hud()
                     continue
 
-                if any(k in lower for k in ("jangan dengar", "mute mic", "diam dulu")):
+                if any(k in lower for k in ("dian jangan dengar", "mute mic dian", "dian diam dulu")):
                     self.muted = True
                     self.set_ui("MUTED", "Siap, mic dijeda.")
                     self.speaker.speak("Siap, mic dijeda.")
@@ -699,7 +700,7 @@ class JarvisHudApp:
 
                 self.set_ui("THINKING", f"Kamu: {cleaned}")
                 reply = self._send_to_dian(cleaned)
-                self.active_until = time.time() + 22.0
+                self.active_until = time.time() + 45.0
                 self.set_ui("SPEAKING", f"DIAN: {reply}")
                 self.speaker.speak(reply)
                 self.set_ui("STANDBY", f"DIAN: {reply}")
