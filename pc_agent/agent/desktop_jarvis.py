@@ -115,6 +115,53 @@ class NeuralSpeaker:
             pass
 
 
+LOG_PATH = Path(__file__).resolve().parent.parent / "jarvis_desktop.log"
+
+
+def _log(msg: str) -> None:
+    try:
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}\n")
+    except Exception:
+        pass
+
+
+def _list_real_mics() -> list[tuple[int, str, int]]:
+    """Return list of (device_index, name, sample_rate) prioritizing real hardware mics."""
+    mics: list[tuple[int, int, str, int]] = []
+    seen_names: set[str] = set()
+    try:
+        for idx, d in enumerate(sd.query_devices()):
+            if d.get("max_input_channels", 0) <= 0:
+                continue
+            name = str(d.get("name", "")).strip()
+            low = name.lower()
+            if not name or name in seen_names:
+                continue
+            if any(b in low for b in ("droidcam", "voicewave", "stereo mix", "midi", "sound mapper", "primary sound")):
+                continue
+            sr_val = 16000
+            try:
+                sd.check_input_settings(device=idx, samplerate=16000, channels=1)
+            except Exception:
+                sr_val = int(d.get("default_samplerate") or 44100)
+                try:
+                    sd.check_input_settings(device=idx, samplerate=sr_val, channels=1)
+                except Exception:
+                    continue
+            seen_names.add(name)
+            score = 0
+            if "usb" in low or "ab13x" in low:
+                score += 50
+            if "frontmic" in low or "realtek" in low:
+                score += 30
+            mics.append((score, idx, name, sr_val))
+    except Exception as exc:
+        _log(f"query_devices error: {exc}")
+    mics.sort(key=lambda x: x[0], reverse=True)
+    return [(idx, name, sr_val) for _, idx, name, sr_val in mics]
+
+
 class JarvisHudApp:
     """Floating Sci-Fi JARVIS HUD + Background Voice Listener."""
 
@@ -142,6 +189,13 @@ class JarvisHudApp:
         self.active_until = 0.0
         self._phase = 0.0
         self._ui_queue: queue.Queue[tuple[str, str, str]] = queue.Queue()
+        self.mics = _list_real_mics()
+        self.mic_pos = 0
+        self.mic_switch_event = threading.Event()
+        if self.mics:
+            _log(f"Selected mic: {self.mics[0]}")
+        else:
+            _log("No hardware mic found; using system default")
 
         self._build_ui()
         self._animate()
@@ -239,16 +293,30 @@ class JarvisHudApp:
 
         talk_btn = tk.Button(
             controls,
-            text="Bicara Sekarang",
+            text="Bicara",
             fg="#E2E8F0",
             bg="#1E293B",
             bd=0,
             font=("Segoe UI", 8),
-            padx=10,
+            padx=8,
             pady=2,
             command=lambda: self.force_listen.set(),
         )
         talk_btn.pack(side="left", padx=6)
+
+        mic_name = self.mics[0][1][:14] if self.mics else "Default"
+        self.mic_pick_btn = tk.Button(
+            controls,
+            text=f"Mic: {mic_name}",
+            fg="#94A3B8",
+            bg="#0F172A",
+            bd=0,
+            font=("Segoe UI", 8),
+            padx=6,
+            pady=2,
+            command=self._cycle_mic,
+        )
+        self.mic_pick_btn.pack(side="right")
 
     def _start_drag(self, event: tk.Event) -> None:
         self._drag_x = event.x
@@ -258,6 +326,15 @@ class JarvisHudApp:
         x = self.root.winfo_x() + (event.x - self._drag_x)
         y = self.root.winfo_y() + (event.y - self._drag_y)
         self.root.geometry(f"+{x}+{y}")
+
+    def _cycle_mic(self) -> None:
+        if not self.mics:
+            return
+        self.mic_pos = (self.mic_pos + 1) % len(self.mics)
+        _, name, _ = self.mics[self.mic_pos]
+        self.mic_pick_btn.configure(text=f"Mic: {name[:14]}")
+        self.mic_switch_event.set()
+        self.set_ui("STANDBY", f"Mic aktif: {name}")
 
     def _toggle_mute(self) -> None:
         self.muted = not self.muted
@@ -362,30 +439,44 @@ class JarvisHudApp:
         except Exception as exc:
             return f"Gagal terhubung ke DIAN: {exc}"
 
-    def _record_utterance(self, sample_rate: int = 16000) -> bytes | None:
-        """Record speech using energy-based Voice Activity Detection (no PyAudio needed)."""
+    def _record_utterance(self) -> tuple[bytes, int] | None:
+        """Record speech using adaptive VAD on the selected hardware microphone."""
+        dev_idx = self.mics[self.mic_pos][0] if self.mics else None
+        sample_rate = self.mics[self.mic_pos][2] if self.mics else 16000
         chunk_samples = int(sample_rate * 0.1)  # 100ms chunks
         ring: list[np.ndarray] = []
         recorded: list[np.ndarray] = []
         speaking = False
         silent_chunks = 0
-        max_chunks = 90  # 9s max utterance
-        threshold = 0.015
+        max_chunks = 95  # 9.5s max utterance
+        mean_thresh = 0.0032
+        peak_thresh = 0.025
 
         with sd.InputStream(
-            samplerate=sample_rate, channels=1, dtype="int16", blocksize=chunk_samples
+            device=dev_idx,
+            samplerate=sample_rate,
+            channels=1,
+            dtype="int16",
+            blocksize=chunk_samples,
         ) as stream:
             while not self.stop_event.is_set():
+                if self.mic_switch_event.is_set():
+                    self.mic_switch_event.clear()
+                    return None
                 if self.muted and not self.force_listen.is_set():
                     time.sleep(0.15)
                     continue
                 data, _ = stream.read(chunk_samples)
-                norm = np.abs(data.astype(np.float32) / 32768.0).mean()
+                f32 = np.abs(data.astype(np.float32) / 32768.0)
+                mean_amp = float(f32.mean())
+                peak_amp = float(f32.max())
+                is_voice = mean_amp >= mean_thresh or peak_amp >= peak_thresh
+
                 if not speaking:
                     ring.append(data.copy())
-                    if len(ring) > 4:
+                    if len(ring) > 5:
                         ring.pop(0)
-                    if norm >= threshold or self.force_listen.is_set():
+                    if is_voice or self.force_listen.is_set():
                         self.force_listen.clear()
                         speaking = True
                         self.set_ui("LISTENING", "Mendengar suara...")
@@ -394,7 +485,7 @@ class JarvisHudApp:
                         silent_chunks = 0
                 else:
                     recorded.append(data.copy())
-                    if norm < threshold * 0.75:
+                    if not is_voice:
                         silent_chunks += 1
                     else:
                         silent_chunks = 0
@@ -404,7 +495,7 @@ class JarvisHudApp:
         if not recorded:
             return None
         pcm = np.concatenate(recorded, axis=0)
-        return pcm.tobytes()
+        return pcm.tobytes(), sample_rate
 
     def _voice_loop(self) -> None:
         recognizer = sr.Recognizer()
@@ -416,16 +507,19 @@ class JarvisHudApp:
 
         while not self.stop_event.is_set():
             try:
-                pcm_bytes = self._record_utterance()
-                if not pcm_bytes or self.stop_event.is_set():
+                rec = self._record_utterance()
+                if not rec or self.stop_event.is_set():
                     continue
-                audio = sr.AudioData(pcm_bytes, 16000, 2)
+                pcm_bytes, sample_rate = rec
+                audio = sr.AudioData(pcm_bytes, sample_rate, 2)
                 try:
                     text = recognizer.recognize_google(audio, language="id-ID").strip()
+                    _log(f"Heard: {text}")
                 except sr.UnknownValueError:
                     self.set_ui("STANDBY")
                     continue
-                except Exception:
+                except Exception as exc:
+                    _log(f"STT error: {exc}")
                     self.set_ui("STANDBY")
                     continue
 
