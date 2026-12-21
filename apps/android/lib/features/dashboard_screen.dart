@@ -18,7 +18,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? _incomingCall;
   List<dynamic> _approvals = [];
   final TextEditingController _macController = TextEditingController();
-  final TextEditingController _urlController = TextEditingController();
   String? _error;
   bool _loading = true;
   Timer? _pollTimer;
@@ -28,23 +27,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
     super.initState();
     _loadSavedPrefs();
     _refresh();
-    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pollLive());
+    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) => _pollLive());
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
     _macController.dispose();
-    _urlController.dispose();
     super.dispose();
   }
 
   Future<void> _loadSavedPrefs() async {
     final saved = await widget.apiClient.getPcMac();
-    final url = await widget.apiClient.getBaseUrl();
-    if (mounted) {
-      if (saved != null) _macController.text = saved;
-      _urlController.text = url;
+    if (mounted && saved != null) {
+      _macController.text = saved;
     }
   }
 
@@ -200,33 +196,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Core server unreachable',
-                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+                            const Text('Waiting for PC Core telemetry',
+                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
                             const SizedBox(height: 8),
                             Text(_error!, style: const TextStyle(color: Color(0xFFA1A1AA), fontSize: 12)),
                             const SizedBox(height: 16),
-                            TextField(
-                              controller: _urlController,
-                              decoration: const InputDecoration(
-                                labelText: 'Core Server URL (e.g. http://192.168.1.10:8000)',
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                FilledButton(
-                                  onPressed: () async {
-                                    await widget.apiClient.setBaseUrl(_urlController.text);
-                                    await _refresh();
-                                  },
-                                  child: const Text('Save & Connect'),
-                                ),
-                                const SizedBox(width: 8),
-                                OutlinedButton(onPressed: _refresh, child: const Text('Retry')),
-                              ],
-                            ),
+                            OutlinedButton(onPressed: _refresh, child: const Text('Retry')),
                           ],
                         ),
                       ),

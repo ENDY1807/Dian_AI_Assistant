@@ -19,27 +19,20 @@ class DianApiClient {
   final String _defaultBaseUrl;
   final String supabaseUrl;
   final String supabasePublishableKey;
-  String? _cachedBaseUrl;
+  DateTime? _coreDownUntil;
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
 
-  Future<String> getBaseUrl() async {
-    if (_cachedBaseUrl != null) return _cachedBaseUrl!;
-    final saved = await _storage.read(key: 'core_base_url');
-    _cachedBaseUrl = (saved != null && saved.isNotEmpty) ? saved : _defaultBaseUrl;
-    return _cachedBaseUrl!;
+  bool get _shouldSkipCore =>
+      _coreDownUntil != null && DateTime.now().isBefore(_coreDownUntil!);
+
+  void _markCoreDown() {
+    _coreDownUntil = DateTime.now().add(const Duration(seconds: 30));
   }
 
-  Future<void> setBaseUrl(String url) async {
-    final normalized = url.trim().replaceAll(RegExp(r'/+$'), '');
-    _cachedBaseUrl = normalized;
-    await _storage.write(key: 'core_base_url', value: normalized);
-  }
-
+  Future<String> getBaseUrl() async => _defaultBaseUrl;
   Future<String?> getAccessToken() => _storage.read(key: 'access_token');
   Future<void> savePcMac(String mac) => _storage.write(key: 'pc_mac_address', value: mac);
   Future<String?> getPcMac() => _storage.read(key: 'pc_mac_address');
-  Future<void> saveGeminiApiKey(String key) => _storage.write(key: 'gemini_api_key', value: key.trim());
-  Future<String?> getGeminiApiKey() => _storage.read(key: 'gemini_api_key');
 
   Future<Map<String, String>> _headers() async {
     final token = await getAccessToken();
@@ -50,43 +43,50 @@ class DianApiClient {
   }
 
   Future<dynamic> _get(String path) async {
-    final base = await getBaseUrl();
-    final resp = await http
-        .get(Uri.parse('$base/api/v1$path'), headers: await _headers())
-        .timeout(const Duration(seconds: 8));
-    if (resp.statusCode != 200) {
-      throw Exception('GET $path failed (${resp.statusCode})');
+    if (_shouldSkipCore) throw Exception('Core offline');
+    try {
+      final resp = await http
+          .get(Uri.parse('$_defaultBaseUrl/api/v1$path'), headers: await _headers())
+          .timeout(const Duration(seconds: 2));
+      if (resp.statusCode != 200) throw Exception('GET $path (${resp.statusCode})');
+      if (resp.body == 'null' || resp.body.isEmpty) return null;
+      return jsonDecode(resp.body);
+    } catch (e) {
+      _markCoreDown();
+      rethrow;
     }
-    if (resp.body == 'null' || resp.body.isEmpty) return null;
-    return jsonDecode(resp.body);
   }
 
   Future<dynamic> _post(String path, [Map<String, dynamic>? body]) async {
-    final base = await getBaseUrl();
-    final resp = await http
-        .post(
-          Uri.parse('$base/api/v1$path'),
-          headers: await _headers(),
-          body: body != null ? jsonEncode(body) : null,
-        )
-        .timeout(const Duration(seconds: 15));
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      final err = jsonDecode(resp.body);
-      throw Exception(err['error']?['message'] ?? err['detail']?['message'] ?? 'POST $path failed (${resp.statusCode})');
+    if (_shouldSkipCore) throw Exception('Core offline');
+    try {
+      final resp = await http
+          .post(
+            Uri.parse('$_defaultBaseUrl/api/v1$path'),
+            headers: await _headers(),
+            body: body != null ? jsonEncode(body) : null,
+          )
+          .timeout(const Duration(seconds: 12));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        final err = jsonDecode(resp.body);
+        throw Exception(err['error']?['message'] ?? err['detail']?['message'] ?? 'POST $path (${resp.statusCode})');
+      }
+      if (resp.body.isEmpty || resp.body == 'null') return null;
+      return jsonDecode(resp.body);
+    } catch (e) {
+      _markCoreDown();
+      rethrow;
     }
-    if (resp.body.isEmpty || resp.body == 'null') return null;
-    return jsonDecode(resp.body);
   }
 
   Future<dynamic> _patch(String path, Map<String, dynamic> body) async {
-    final base = await getBaseUrl();
     final resp = await http
         .patch(
-          Uri.parse('$base/api/v1$path'),
+          Uri.parse('$_defaultBaseUrl/api/v1$path'),
           headers: await _headers(),
           body: jsonEncode(body),
         )
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 3));
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception('PATCH $path failed (${resp.statusCode})');
     }
@@ -94,10 +94,9 @@ class DianApiClient {
   }
 
   Future<void> _delete(String path) async {
-    final base = await getBaseUrl();
     final resp = await http
-        .delete(Uri.parse('$base/api/v1$path'), headers: await _headers())
-        .timeout(const Duration(seconds: 8));
+        .delete(Uri.parse('$_defaultBaseUrl/api/v1$path'), headers: await _headers())
+        .timeout(const Duration(seconds: 3));
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception('DELETE $path failed (${resp.statusCode})');
     }
@@ -242,48 +241,59 @@ class DianApiClient {
       return Map<String, dynamic>.from(
         await _post('/chat/conversations/$conversationId/messages', {'content': content}),
       );
-    } catch (e) {
-      final geminiKey = await getGeminiApiKey();
-      if (geminiKey == null || geminiKey.isEmpty) rethrow;
-      return await _chatDirectGemini(geminiKey, content);
+    } catch (_) {
+      return await _chatViaSupabaseRelay(content);
     }
   }
 
-  Future<Map<String, dynamic>> _chatDirectGemini(String apiKey, String content) async {
-    const models = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.5-flash'];
-    for (final m in models) {
-      final resp = await http
-          .post(
-            Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$apiKey'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'systemInstruction': {
-                'parts': [
-                  {'text': 'You are Dian AI, a calm, accurate personal AI assistant.'}
-                ]
-              },
-              'contents': [
-                {
-                  'role': 'user',
-                  'parts': [
-                    {'text': content}
-                  ]
-                }
-              ],
-            }),
+  Future<Map<String, dynamic>> _chatViaSupabaseRelay(String content) async {
+    final insertResp = await http
+        .post(
+          Uri.parse('$supabaseUrl/rest/v1/pc_commands'),
+          headers: {..._supabaseHeaders, 'Prefer': 'return=representation'},
+          body: jsonEncode({
+            'command_type': 'ai_chat',
+            'payload': {'message': content},
+            'status': 'pending',
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+
+    if (insertResp.statusCode < 200 || insertResp.statusCode >= 300) {
+      throw Exception('Cloud relay unavailable (${insertResp.statusCode}). Run 0003_supabase_relay.sql in Supabase.');
+    }
+
+    final rows = jsonDecode(insertResp.body) as List<dynamic>;
+    final cmdId = rows.first['id'] as String;
+
+    for (var i = 0; i < 30; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      final poll = await http
+          .get(
+            Uri.parse('$supabaseUrl/rest/v1/pc_commands?id=eq.$cmdId&limit=1'),
+            headers: _supabaseHeaders,
           )
-          .timeout(const Duration(seconds: 20));
-      if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body) as Map<String, dynamic>;
-        final candidates = (data['candidates'] as List<dynamic>?) ?? [];
-        final parts = candidates.isNotEmpty
-            ? ((candidates[0]['content']?['parts'] as List<dynamic>?) ?? [])
-            : [];
-        final text = parts.map((p) => p['text']?.toString() ?? '').join();
-        return {'role': 'assistant', 'content': text, 'model': '$m (mobile)'};
+          .timeout(const Duration(seconds: 6));
+      if (poll.statusCode == 200) {
+        final list = jsonDecode(poll.body) as List<dynamic>;
+        if (list.isNotEmpty) {
+          final row = list.first as Map<String, dynamic>;
+          if (row['status'] == 'executed') {
+            final res = (row['result'] as Map<String, dynamic>?) ?? {};
+            return {
+              'role': 'assistant',
+              'content': res['reply']?.toString() ?? '',
+              'model': res['model']?.toString() ?? 'gemini',
+            };
+          }
+          if (row['status'] == 'failed') {
+            final res = (row['result'] as Map<String, dynamic>?) ?? {};
+            throw Exception(res['error']?.toString() ?? 'AI chat failed');
+          }
+        }
       }
     }
-    throw Exception('Unable to reach PC Core or Gemini API.');
+    throw Exception('PC Core did not respond in time. Ensure PC Core is running.');
   }
 
   // Voice & Calls

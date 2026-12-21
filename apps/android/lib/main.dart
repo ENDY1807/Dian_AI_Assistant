@@ -49,6 +49,9 @@ class DianCompanionApp extends StatelessWidget {
             fontWeight: FontWeight.w500,
           ),
         ),
+        drawerTheme: const DrawerThemeData(
+          backgroundColor: Color(0xFF111318),
+        ),
         cardTheme: CardThemeData(
           color: panelGraphite,
           elevation: 0,
@@ -74,13 +77,6 @@ class DianCompanionApp extends StatelessWidget {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           ),
         ),
-        navigationBarTheme: NavigationBarThemeData(
-          backgroundColor: const Color(0xFF111318),
-          indicatorColor: surfaceRaised,
-          labelTextStyle: WidgetStateProperty.all(
-            const TextStyle(fontSize: 11, fontWeight: FontWeight.w500),
-          ),
-        ),
       ),
       home: DianShell(apiClient: apiClient),
     );
@@ -99,52 +95,6 @@ class DianShell extends StatefulWidget {
 class _DianShellState extends State<DianShell> {
   int _index = 0;
 
-  Future<void> _openConnectionSettings() async {
-    final urlCtrl = TextEditingController(text: await widget.apiClient.getBaseUrl());
-    final keyCtrl = TextEditingController(text: (await widget.apiClient.getGeminiApiKey()) ?? '');
-    if (!mounted) return;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Connection & AI Settings'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: urlCtrl,
-              decoration: const InputDecoration(
-                labelText: 'PC Core URL',
-                hintText: 'http://192.168.1.4:8000',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: keyCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Gemini API Key (optional mobile fallback)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              await widget.apiClient.setBaseUrl(urlCtrl.text);
-              await widget.apiClient.saveGeminiApiKey(keyCtrl.text);
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final pages = [
@@ -155,31 +105,75 @@ class _DianShellState extends State<DianShell> {
       CommandCenterMoreScreen(apiClient: widget.apiClient),
     ];
 
-    final titles = ['Dian AI', 'AI Chat', 'Memory Center', 'Smart Home', 'Command Center'];
+    final navItems = const [
+      (Icons.dashboard_outlined, 'Status'),
+      (Icons.chat_bubble_outline, 'AI Chat'),
+      (Icons.psychology_outlined, 'Memory Center'),
+      (Icons.home_outlined, 'Smart Home'),
+      (Icons.grid_view_outlined, 'Command Center'),
+    ];
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(titles[_index]),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.tune, size: 20),
-            tooltip: 'Connection & AI Settings',
-            onPressed: _openConnectionSettings,
+      appBar: AppBar(title: Text(navItems[_index].$2)),
+      drawer: Drawer(
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF34D399),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    const Text(
+                      'Dian AI',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
+              const SizedBox(height: 8),
+              for (var i = 0; i < navItems.length; i++)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                  child: ListTile(
+                    dense: true,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    selected: _index == i,
+                    selectedTileColor: const Color(0xFF1C1F26),
+                    leading: Icon(
+                      navItems[i].$1,
+                      size: 18,
+                      color: _index == i ? const Color(0xFFEDEDEF) : const Color(0xFFA1A1AA),
+                    ),
+                    title: Text(
+                      navItems[i].$2,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: _index == i ? FontWeight.w500 : FontWeight.w400,
+                        color: _index == i ? const Color(0xFFEDEDEF) : const Color(0xFFA1A1AA),
+                      ),
+                    ),
+                    onTap: () {
+                      setState(() => _index = i);
+                      Navigator.pop(context);
+                    },
+                  ),
+                ),
+            ],
           ),
-        ],
+        ),
       ),
       body: pages[_index],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined, size: 20), label: 'Status'),
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline, size: 20), label: 'Chat'),
-          NavigationDestination(icon: Icon(Icons.psychology_outlined, size: 20), label: 'Memory'),
-          NavigationDestination(icon: Icon(Icons.home_outlined, size: 20), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.grid_view_outlined, size: 20), label: 'More'),
-        ],
-      ),
     );
   }
 }

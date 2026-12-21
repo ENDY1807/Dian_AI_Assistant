@@ -62,7 +62,9 @@ def send_magic_packet(mac_address: str, broadcast_ip: str = "255.255.255.255", p
 @router.get("/metrics")
 async def get_pc_metrics(ctx: AuthContext = Depends(get_auth_context)) -> dict[str, object]:
     """Return real-time host PC CPU, RAM, Disk, OS, MAC address, uptime, and battery telemetry."""
-    cpu_percent = psutil.cpu_percent(interval=0.5)
+    cpu_percent = psutil.cpu_percent(interval=None)
+    if cpu_percent == 0.0:
+        cpu_percent = psutil.cpu_percent(interval=0.1)
     mem = psutil.virtual_memory()
     disk_path = "C:\\" if platform.system() == "Windows" else "/"
     disk = psutil.disk_usage(disk_path)
