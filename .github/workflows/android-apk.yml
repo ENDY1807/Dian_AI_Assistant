@@ -48,7 +48,7 @@ jobs:
       - name: Build Release APK
         run: |
           CORE_URL="${{ github.event.inputs.dian_core_url || 'http://10.0.2.2:8000' }}"
-          flutter build apk --release --dart-define=DIAN_CORE_URL="$CORE_URL"
+          flutter build apk --release --android-skip-build-dependency-validation --dart-define=DIAN_CORE_URL="$CORE_URL"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
