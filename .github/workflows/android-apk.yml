@@ -59,11 +59,3 @@ jobs:
           name: DIAN AI Latest Builds
           prerelease: true
           files: apps/android/build/app/outputs/flutter-apk/app-release.apk
-
-      - name: Upload APK Artifact
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: dian-ai-android-apk
-          retention-days: 1
-          path: apps/android/build/app/outputs/flutter-apk/app-release.apk
