@@ -382,7 +382,10 @@ export function App() {
   return (
     <div className="layout">
       <aside className="sidebar">
-        <div className="brand">DIAN AI // CORE</div>
+        <div className="brand row" style={{ gap: 10 }}>
+          <img src="/logo.png" alt="Dian AI" width={26} height={26} style={{ borderRadius: 6 }} />
+          <span>Dian AI</span>
+        </div>
         {NAV_ITEMS.map((item) => (
           <button
             key={item.id}

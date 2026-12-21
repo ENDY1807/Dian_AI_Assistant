@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DIAN AI",
+  "productName": "Dian AI",
   "version": "0.2.0",
   "identifier": "ai.dian.desktop",
   "build": {
@@ -12,13 +12,19 @@
   "app": {
     "windows": [
       {
-        "title": "DIAN AI — Command Center",
+        "title": "Dian AI",
         "width": 1360,
         "height": 860,
         "minWidth": 1024,
         "minHeight": 700,
         "theme": "Dark"
       }
+    ]
+  },
+  "bundle": {
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
     ]
   }
 }
