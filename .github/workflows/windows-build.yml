@@ -27,6 +27,8 @@ jobs:
 
   build-pc-agent:
     runs-on: windows-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: services/pc-agent
@@ -38,13 +40,24 @@ jobs:
           workspaces: services/pc-agent
       - run: cargo test
       - run: cargo build --release
-      - uses: actions/upload-artifact@v4
+      - name: Upload PC Agent to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-builds
+          name: DIAN AI Latest Builds
+          prerelease: true
+          files: services/pc-agent/target/release/dian-pc-agent.exe
+      - continue-on-error: true
+        uses: actions/upload-artifact@v4
         with:
           name: dian-pc-agent-windows
+          retention-days: 1
           path: services/pc-agent/target/release/dian-pc-agent.exe
 
   build-desktop:
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -67,8 +80,18 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo build --release
 
+      - name: Upload Desktop to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-builds
+          name: DIAN AI Latest Builds
+          prerelease: true
+          files: apps/desktop/src-tauri/target/release/dian-desktop.exe
+
       - name: Upload Desktop Binary
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: dian-desktop-windows
+          retention-days: 1
           path: apps/desktop/src-tauri/target/release/dian-desktop.exe
