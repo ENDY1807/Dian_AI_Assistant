@@ -1,0 +1,74 @@
+name: Build Windows Desktop & PC Agent
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/core/**"
+      - "services/pc-agent/**"
+      - "apps/desktop/**"
+      - ".github/workflows/windows-build.yml"
+  workflow_dispatch:
+
+jobs:
+  test-core:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: services/core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pytest -v
+
+  build-pc-agent:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: services/pc-agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/pc-agent
+      - run: cargo test
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dian-pc-agent-windows
+          path: services/pc-agent/target/release/dian-pc-agent.exe
+
+  build-desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Install Frontend Dependencies & Build
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Tauri Windows Installer
+        working-directory: apps/desktop/src-tauri
+        run: cargo build --release
+
+      - name: Upload Desktop Binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: dian-desktop-windows
+          path: apps/desktop/src-tauri/target/release/dian-desktop.exe
