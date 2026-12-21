@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/api_client.dart';
 
@@ -12,24 +13,109 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? _status;
+  Map<String, dynamic>? _pcMetrics;
+  Map<String, dynamic>? _usage;
   Map<String, dynamic>? _incomingCall;
   List<dynamic> _approvals = [];
-  List<dynamic> _notifications = [];
   final TextEditingController _macController = TextEditingController();
   String? _error;
   bool _loading = true;
+  Timer? _pollTimer;
 
   @override
   void initState() {
     super.initState();
     _loadSavedMac();
     _refresh();
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pollLive());
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _macController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadSavedMac() async {
     final saved = await widget.apiClient.getPcMac();
-    if (saved != null && mounted) {
-      _macController.text = saved;
+    if (saved != null && mounted) _macController.text = saved;
+  }
+
+  Future<void> _pollLive() async {
+    try {
+      final pc = await widget.apiClient.fetchPcMetrics();
+      final call = await widget.apiClient.fetchIncomingCall();
+      if (!mounted) return;
+      setState(() {
+        _pcMetrics = pc;
+        _incomingCall = call;
+        if (_macController.text.isEmpty && pc['mac_address'] != null) {
+          _macController.text = pc['mac_address'].toString();
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _refresh() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final results = await Future.wait([
+        widget.apiClient.fetchSystemStatus(),
+        widget.apiClient.fetchPcMetrics(),
+        widget.apiClient.fetchModelUsage(),
+        widget.apiClient.fetchPendingApprovals(),
+        widget.apiClient.fetchIncomingCall(),
+      ]);
+      if (!mounted) return;
+      final pc = results[1] as Map<String, dynamic>;
+      setState(() {
+        _status = results[0] as Map<String, dynamic>;
+        _pcMetrics = pc;
+        _usage = results[2] as Map<String, dynamic>;
+        _approvals = results[3] as List<dynamic>;
+        _incomingCall = results[4] as Map<String, dynamic>?;
+        if (_macController.text.isEmpty && pc['mac_address'] != null) {
+          _macController.text = pc['mac_address'].toString();
+        }
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _confirmPower(String action) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Confirm PC ${action.toUpperCase()}'),
+        content: Text('Are you sure you want to $action your Windows host?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirm')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.apiClient.sendPcPower(action);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('PC $action scheduled.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
     }
   }
 
@@ -46,195 +132,247 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('WoL error: $e')),
-        );
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('WoL error: $e')));
       }
     }
-  }
-
-  Future<void> _refresh() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final status = await widget.apiClient.fetchSystemStatus();
-      final approvals = await widget.apiClient.fetchPendingApprovals();
-      final notifications = await widget.apiClient.fetchNotifications();
-      final incomingCall = await widget.apiClient.fetchIncomingCall();
-      setState(() {
-        _status = status;
-        _approvals = approvals;
-        _notifications = notifications;
-        _incomingCall = incomingCall;
-        _loading = false;
-      });
-    } catch (e) {
-      setState(() {
-        _error = e.toString();
-        _loading = false;
-      });
-    }
-  }
-
-  Future<void> _handleDecision(String id, String decision) async {
-    await widget.apiClient.decideApproval(id, decision);
-    await _refresh();
   }
 
   Future<void> _respondCall(String action) async {
     if (_incomingCall == null) return;
     final res = await widget.apiClient.respondToCall(_incomingCall!['id'] as String, action);
+    if (!mounted) return;
     setState(() {
       _incomingCall = action == 'answer' ? res : null;
     });
   }
 
+  Widget _metricCard(String title, String value, String sub, double pct) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+            const SizedBox(height: 4),
+            Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Text(sub, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: (pct / 100).clamp(0.0, 1.0),
+                minHeight: 6,
+                backgroundColor: const Color(0xFF1E293B),
+                valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF38BDF8)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Dian AI'),
-        actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _refresh),
-        ],
-      ),
-      body: _loading
+    final summary = (_usage?['summary'] as Map<String, dynamic>?) ?? {};
+    final totalTokens = (summary['total_prompt_tokens'] ?? 0) + (summary['total_completion_tokens'] ?? 0);
+    final isEmergency = _status?['emergency_stop'] == true;
+
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(_error!)))
-              : RefreshIndicator(
-                  onRefresh: _refresh,
-                  child: ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      if (_incomingCall != null) ...[
-                        Card(
-                          color: Colors.cyan.withValues(alpha: 0.16),
-                          child: ListTile(
-                            leading: const Icon(Icons.phone_in_talk, color: Colors.cyanAccent),
-                            title: Text(
-                              _incomingCall!['status'] == 'ringing'
-                                  ? 'DIAN AI memanggil (Info Penting)...'
-                                  : 'DIAN AI Berbicara:',
-                            ),
-                            subtitle: Text(
-                              _incomingCall!['status'] == 'ringing'
-                                  ? 'Angkat panggilan untuk mendengar informasi penting.'
-                                  : (_incomingCall!['message']?.toString() ?? ''),
-                            ),
-                            trailing: _incomingCall!['status'] == 'ringing'
-                                ? Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      IconButton(
-                                        icon: const Icon(Icons.call_end, color: Colors.redAccent),
-                                        onPressed: () => _respondCall('decline'),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(Icons.call, color: Colors.greenAccent),
-                                        onPressed: () => _respondCall('answer'),
-                                      ),
-                                    ],
-                                  )
-                                : IconButton(
-                                    icon: const Icon(Icons.call_end, color: Colors.redAccent),
-                                    onPressed: () => _respondCall('end'),
-                                  ),
-                          ),
+              ? ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          children: [
+                            Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                            const SizedBox(height: 12),
+                            FilledButton(onPressed: _refresh, child: const Text('Retry')),
+                          ],
                         ),
-                        const SizedBox(height: 12),
-                      ],
+                      ),
+                    ),
+                  ],
+                )
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    if (_incomingCall != null) ...[
                       Card(
+                        color: const Color(0xFF0C2A3E),
                         child: ListTile(
-                          leading: Icon(
-                            _status?['emergency_stop'] == true
-                                ? Icons.warning_amber
-                                : Icons.shield_outlined,
-                            color: _status?['emergency_stop'] == true
-                                ? Colors.redAccent
-                                : Colors.cyanAccent,
+                          leading: const Icon(Icons.phone_in_talk, color: Color(0xFF38BDF8)),
+                          title: Text(
+                            _incomingCall!['status'] == 'ringing'
+                                ? 'Dian AI memanggil (Info Penting)...'
+                                : 'Dalam Panggilan — Dian AI Berbicara',
                           ),
-                          title: Text('Core: ${_status?['status'] ?? 'unknown'}'),
                           subtitle: Text(
-                            'Agents: ${_status?['enabled_agents']}/${_status?['total_agents']}  •  Devices: ${_status?['connected_devices']}',
+                            _incomingCall!['status'] == 'ringing'
+                                ? 'Angkat panggilan untuk mendengar pesan penting.'
+                                : (_incomingCall!['message']?.toString() ?? ''),
                           ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Wake-on-LAN (PC Power On)',
-                                  style: Theme.of(context).textTheme.titleSmall),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _macController,
-                                      decoration: const InputDecoration(
-                                        hintText: 'PC MAC (AA:BB:CC:DD:EE:FF)',
-                                        isDense: true,
-                                        border: OutlineInputBorder(),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  FilledButton.icon(
-                                    onPressed: _wakePc,
-                                    icon: const Icon(Icons.power_settings_new),
-                                    label: const Text('Wake PC'),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Text('Pending Approvals (${_approvals.length})',
-                          style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(height: 8),
-                      if (_approvals.isEmpty)
-                        const Text('No pending approvals.')
-                      else
-                        ..._approvals.map((a) => Card(
-                              child: ListTile(
-                                title: Text('${a['agent_slug']} • ${a['action']}'),
-                                subtitle: Text('Scope: ${a['scope']} (${a['risk_level']})'),
-                                trailing: Row(
+                          trailing: _incomingCall!['status'] == 'ringing'
+                              ? Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     IconButton(
-                                      icon: const Icon(Icons.close, color: Colors.redAccent),
-                                      onPressed: () => _handleDecision(a['id'], 'rejected'),
+                                      icon: const Icon(Icons.call_end, color: Colors.redAccent),
+                                      onPressed: () => _respondCall('decline'),
                                     ),
                                     IconButton(
-                                      icon: const Icon(Icons.check, color: Colors.greenAccent),
-                                      onPressed: () => _handleDecision(a['id'], 'approved'),
+                                      icon: const Icon(Icons.call, color: Colors.greenAccent),
+                                      onPressed: () => _respondCall('answer'),
                                     ),
                                   ],
+                                )
+                              : IconButton(
+                                  icon: const Icon(Icons.call_end, color: Colors.redAccent),
+                                  onPressed: () => _respondCall('end'),
                                 ),
-                              ),
-                            )),
-                      const SizedBox(height: 16),
-                      Text('Notifications (${_notifications.length})',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    Card(
+                      child: ListTile(
+                        leading: Icon(
+                          isEmergency ? Icons.warning_amber : Icons.shield_outlined,
+                          color: isEmergency ? Colors.redAccent : const Color(0xFF38BDF8),
+                        ),
+                        title: Text('Core: ${_status?['status'] ?? 'unknown'}'),
+                        subtitle: Text(
+                          'Agents: ${_status?['enabled_agents']}/${_status?['total_agents']}  •  AI Req: ${summary['total_requests'] ?? 0} ($totalTokens tok)',
+                        ),
+                        trailing: OutlinedButton(
+                          onPressed: () async {
+                            await widget.apiClient.toggleEmergencyStop(!isEmergency);
+                            await _refresh();
+                          },
+                          child: Text(isEmergency ? 'Clear' : 'E-Stop'),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _metricCard(
+                            'PC CPU',
+                            '${_pcMetrics?['cpu_percent'] ?? 0}%',
+                            '${_pcMetrics?['cpu_cores_logical'] ?? 0} cores',
+                            (_pcMetrics?['cpu_percent'] as num?)?.toDouble() ?? 0,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _metricCard(
+                            'PC RAM',
+                            '${_pcMetrics?['ram_percent'] ?? 0}%',
+                            '${_pcMetrics?['ram_used_gb'] ?? 0}/${_pcMetrics?['ram_total_gb'] ?? 0} GB',
+                            (_pcMetrics?['ram_percent'] as num?)?.toDouble() ?? 0,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    _metricCard(
+                      'Disk C: (${_pcMetrics?['hostname'] ?? '-'})',
+                      '${_pcMetrics?['disk_percent'] ?? 0}%',
+                      '${_pcMetrics?['disk_used_gb'] ?? 0}/${_pcMetrics?['disk_total_gb'] ?? 0} GB • ${_pcMetrics?['process_count'] ?? 0} processes',
+                      (_pcMetrics?['disk_percent'] as num?)?.toDouble() ?? 0,
+                    ),
+                    const SizedBox(height: 12),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('PC Power & Wake-on-LAN', style: TextStyle(fontWeight: FontWeight.w600)),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () => _confirmPower('sleep'),
+                                  icon: const Icon(Icons.bedtime_outlined, size: 16),
+                                  label: const Text('Sleep'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () => _confirmPower('restart'),
+                                  icon: const Icon(Icons.restart_alt, size: 16),
+                                  label: const Text('Restart'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () => _confirmPower('shutdown'),
+                                  icon: const Icon(Icons.power_settings_new, size: 16, color: Colors.redAccent),
+                                  label: const Text('Shutdown', style: TextStyle(color: Colors.redAccent)),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _macController,
+                                    decoration: const InputDecoration(
+                                      hintText: 'PC MAC (AA:BB:CC:DD:EE:FF)',
+                                      isDense: true,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton(onPressed: _wakePc, child: const Text('Wake PC')),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_approvals.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text('Pending Approvals (${_approvals.length})',
                           style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(height: 8),
-                      ..._notifications.take(10).map((n) => Card(
+                      const SizedBox(height: 6),
+                      ..._approvals.map((a) => Card(
                             child: ListTile(
-                              title: Text(n['title'] ?? ''),
-                              subtitle: Text(n['body'] ?? ''),
-                              trailing: Text(n['category'] ?? ''),
+                              title: Text('${a['agent_slug']} • ${a['action']}'),
+                              subtitle: Text('Scope: ${a['scope']} (${a['risk_level']})'),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.close, color: Colors.redAccent),
+                                    onPressed: () async {
+                                      await widget.apiClient.decideApproval(a['id'], 'rejected');
+                                      await _refresh();
+                                    },
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.check, color: Colors.greenAccent),
+                                    onPressed: () async {
+                                      await widget.apiClient.decideApproval(a['id'], 'approved');
+                                      await _refresh();
+                                    },
+                                  ),
+                                ],
+                              ),
                             ),
                           )),
                     ],
-                  ),
+                  ],
                 ),
     );
   }

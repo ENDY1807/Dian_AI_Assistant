@@ -10,6 +10,8 @@ class DianApiClient {
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
 
   Future<String?> getAccessToken() => _storage.read(key: 'access_token');
+  Future<void> savePcMac(String mac) => _storage.write(key: 'pc_mac_address', value: mac);
+  Future<String?> getPcMac() => _storage.read(key: 'pc_mac_address');
 
   Future<Map<String, String>> _headers() async {
     final token = await getAccessToken();
@@ -19,87 +21,65 @@ class DianApiClient {
     };
   }
 
-  Future<Map<String, dynamic>> fetchSystemStatus() async {
-    final resp = await http.get(
-      Uri.parse('$baseUrl/api/v1/system/status'),
-      headers: await _headers(),
-    );
+  Future<dynamic> _get(String path) async {
+    final resp = await http.get(Uri.parse('$baseUrl/api/v1$path'), headers: await _headers());
     if (resp.statusCode != 200) {
-      throw Exception('Failed to load status (${resp.statusCode})');
+      throw Exception('GET $path failed (${resp.statusCode})');
     }
-    return jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.body == 'null' || resp.body.isEmpty) return null;
+    return jsonDecode(resp.body);
   }
 
-  Future<List<dynamic>> fetchPendingApprovals() async {
-    final resp = await http.get(
-      Uri.parse('$baseUrl/api/v1/approvals?status=pending'),
-      headers: await _headers(),
-    );
-    if (resp.statusCode != 200) throw Exception('Failed to load approvals');
-    return jsonDecode(resp.body) as List<dynamic>;
-  }
-
-  Future<void> decideApproval(String id, String decision) async {
+  Future<dynamic> _post(String path, [Map<String, dynamic>? body]) async {
     final resp = await http.post(
-      Uri.parse('$baseUrl/api/v1/approvals/$id/decide'),
+      Uri.parse('$baseUrl/api/v1$path'),
       headers: await _headers(),
-      body: jsonEncode({'decision': decision}),
+      body: body != null ? jsonEncode(body) : null,
     );
-    if (resp.statusCode != 200) throw Exception('Decision failed');
-  }
-
-  Future<List<dynamic>> fetchNotifications() async {
-    final resp = await http.get(
-      Uri.parse('$baseUrl/api/v1/notifications'),
-      headers: await _headers(),
-    );
-    if (resp.statusCode != 200) throw Exception('Failed to load notifications');
-    return jsonDecode(resp.body) as List<dynamic>;
-  }
-
-  Future<String> createConversation(String title) async {
-    final resp = await http.post(
-      Uri.parse('$baseUrl/api/v1/chat/conversations'),
-      headers: await _headers(),
-      body: jsonEncode({'title': title}),
-    );
-    if (resp.statusCode != 201) throw Exception('Failed to create conversation');
-    return (jsonDecode(resp.body) as Map<String, dynamic>)['id'] as String;
-  }
-
-  Future<Map<String, dynamic>> sendChatMessage(String conversationId, String content) async {
-    final resp = await http.post(
-      Uri.parse('$baseUrl/api/v1/chat/conversations/$conversationId/messages'),
-      headers: await _headers(),
-      body: jsonEncode({'content': content}),
-    );
-    if (resp.statusCode != 200) {
-      final body = jsonDecode(resp.body);
-      throw Exception(body['error']?['message'] ?? 'Chat failed (${resp.statusCode})');
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      final err = jsonDecode(resp.body);
+      throw Exception(err['error']?['message'] ?? err['detail']?['message'] ?? 'POST $path failed (${resp.statusCode})');
     }
-    return jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.body.isEmpty || resp.body == 'null') return null;
+    return jsonDecode(resp.body);
   }
 
-  Future<List<dynamic>> fetchMemories() async {
-    final resp = await http.get(
-      Uri.parse('$baseUrl/api/v1/memory'),
+  Future<dynamic> _patch(String path, Map<String, dynamic> body) async {
+    final resp = await http.patch(
+      Uri.parse('$baseUrl/api/v1$path'),
       headers: await _headers(),
+      body: jsonEncode(body),
     );
-    if (resp.statusCode != 200) throw Exception('Failed to load memories');
-    return jsonDecode(resp.body) as List<dynamic>;
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('PATCH $path failed (${resp.statusCode})');
+    }
+    return resp.body.isEmpty ? null : jsonDecode(resp.body);
   }
 
-  Future<List<dynamic>> fetchSmartHomeDevices() async {
-    final resp = await http.get(
-      Uri.parse('$baseUrl/api/v1/smart-home/devices'),
-      headers: await _headers(),
-    );
-    if (resp.statusCode != 200) throw Exception('Failed to load smart home devices');
-    return jsonDecode(resp.body) as List<dynamic>;
+  Future<void> _delete(String path) async {
+    final resp = await http.delete(Uri.parse('$baseUrl/api/v1$path'), headers: await _headers());
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('DELETE $path failed (${resp.statusCode})');
+    }
   }
 
-  Future<void> savePcMac(String mac) => _storage.write(key: 'pc_mac_address', value: mac);
-  Future<String?> getPcMac() => _storage.read(key: 'pc_mac_address');
+  // System & PC Control
+  Future<Map<String, dynamic>> fetchSystemStatus() async =>
+      Map<String, dynamic>.from(await _get('/system/status'));
+
+  Future<Map<String, dynamic>> toggleEmergencyStop(bool active) async =>
+      Map<String, dynamic>.from(await _post('/system/emergency-stop', {'active': active, 'reason': 'Android App'}));
+
+  Future<Map<String, dynamic>> fetchPcMetrics() async =>
+      Map<String, dynamic>.from(await _get('/pc/metrics'));
+
+  Future<void> sendPcPower(String action) async =>
+      await _post('/pc/power', {'action': action, 'confirmed': true});
+
+  Future<void> cancelShutdown() async => await _post('/pc/cancel-shutdown');
+
+  Future<void> wakeOnLanViaCore(String macAddress) async =>
+      await _post('/pc/wake', {'mac_address': macAddress});
 
   /// Sends a 102-byte Wake-on-LAN magic packet directly over local Wi-Fi/LAN UDP broadcast.
   Future<void> sendWakeOnLanLocal(
@@ -118,44 +98,75 @@ class DianApiClient {
       ...List<int>.filled(6, 0xFF),
       for (var i = 0; i < 16; i++) ...macBytes,
     ];
-
     final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
     socket.broadcastEnabled = true;
     socket.send(packet, InternetAddress(broadcastIp), port);
     socket.close();
   }
 
-  Future<void> wakeOnLanViaCore(String macAddress) async {
-    final resp = await http.post(
-      Uri.parse('$baseUrl/api/v1/pc/wake'),
-      headers: await _headers(),
-      body: jsonEncode({'mac_address': macAddress}),
-    );
-    if (resp.statusCode != 200) {
-      throw Exception('Core WoL failed (${resp.statusCode})');
-    }
+  // AI Models & Chat
+  Future<Map<String, dynamic>> fetchModelUsage() async =>
+      Map<String, dynamic>.from(await _get('/models/usage'));
+
+  Future<List<dynamic>> fetchModelProviders() async {
+    final data = await _get('/models/providers') as Map<String, dynamic>;
+    return (data['providers'] as List<dynamic>?) ?? [];
   }
+
+  Future<String> createConversation(String title) async {
+    final data = await _post('/chat/conversations', {'title': title}) as Map<String, dynamic>;
+    return data['id'] as String;
+  }
+
+  Future<Map<String, dynamic>> sendChatMessage(String conversationId, String content) async =>
+      Map<String, dynamic>.from(await _post('/chat/conversations/$conversationId/messages', {'content': content}));
+
+  // Voice & Calls
+  Future<Map<String, dynamic>> fetchVoiceState() async =>
+      Map<String, dynamic>.from(await _get('/voice/state'));
+
+  Future<Map<String, dynamic>> setVoiceState(String state) async =>
+      Map<String, dynamic>.from(await _post('/voice/state', {'state': state}));
 
   Future<Map<String, dynamic>?> fetchIncomingCall() async {
-    final resp = await http.get(
-      Uri.parse('$baseUrl/api/v1/calls/incoming'),
-      headers: await _headers(),
-    );
-    if (resp.statusCode != 200 || resp.body == 'null' || resp.body.isEmpty) {
-      return null;
-    }
-    return jsonDecode(resp.body) as Map<String, dynamic>;
+    final res = await _get('/calls/incoming');
+    return res == null ? null : Map<String, dynamic>.from(res);
   }
 
-  Future<Map<String, dynamic>> respondToCall(String callId, String action) async {
-    final resp = await http.post(
-      Uri.parse('$baseUrl/api/v1/calls/$callId/respond'),
-      headers: await _headers(),
-      body: jsonEncode({'action': action}),
-    );
-    if (resp.statusCode != 200) {
-      throw Exception('Failed to respond to call (${resp.statusCode})');
-    }
-    return jsonDecode(resp.body) as Map<String, dynamic>;
-  }
+  Future<Map<String, dynamic>> triggerTestCall() async =>
+      Map<String, dynamic>.from(await _post('/calls/outbound', {
+        'message': 'Ada informasi penting yang perlu perhatian Anda sekarang.',
+        'override_quiet_hours': true,
+      }));
+
+  Future<Map<String, dynamic>> respondToCall(String callId, String action) async =>
+      Map<String, dynamic>.from(await _post('/calls/$callId/respond', {'action': action}));
+
+  // Memory, Agents, Tasks, Notifications, Logs, Approvals, Devices, Smart Home, Research
+  Future<List<dynamic>> fetchMemories() async => List<dynamic>.from(await _get('/memory'));
+  Future<void> createMemory(String layer, String content) async =>
+      await _post('/memory', {'layer': layer, 'content': content, 'importance_score': 0.8});
+  Future<void> deleteMemory(String id) async => await _delete('/memory/$id');
+
+  Future<List<dynamic>> fetchAgents() async => List<dynamic>.from(await _get('/agents'));
+  Future<void> toggleAgent(String slug, bool enabled) async =>
+      await _patch('/agents/$slug', {'is_enabled': !enabled});
+
+  Future<List<dynamic>> fetchTasks() async => List<dynamic>.from(await _get('/tasks'));
+  Future<void> createTask(String title) async =>
+      await _post('/tasks', {'title': title, 'priority': 'normal'});
+  Future<void> completeTask(String id) async => await _patch('/tasks/$id', {'status': 'completed'});
+
+  Future<List<dynamic>> fetchNotifications() async => List<dynamic>.from(await _get('/notifications'));
+  Future<void> ackNotification(String id) async => await _post('/notifications/$id/ack');
+
+  Future<List<dynamic>> fetchPendingApprovals() async =>
+      List<dynamic>.from(await _get('/approvals?status=pending'));
+  Future<void> decideApproval(String id, String decision) async =>
+      await _post('/approvals/$id/decide', {'decision': decision});
+
+  Future<List<dynamic>> fetchDevices() async => List<dynamic>.from(await _get('/devices'));
+  Future<List<dynamic>> fetchAuditLogs() async => List<dynamic>.from(await _get('/audit-logs?limit=30'));
+  Future<List<dynamic>> fetchResearchReports() async => List<dynamic>.from(await _get('/research'));
+  Future<List<dynamic>> fetchSmartHomeDevices() async => List<dynamic>.from(await _get('/smart-home/devices'));
 }

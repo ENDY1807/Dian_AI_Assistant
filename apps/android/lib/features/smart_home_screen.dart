@@ -42,18 +42,15 @@ class _SmartHomeScreenState extends State<SmartHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Smart Home'),
-        actions: [IconButton(icon: const Icon(Icons.refresh), onPressed: _load)],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(child: Text(_error!))
-              : _devices.isEmpty
-                  ? const Center(child: Text('No Home Assistant devices synced yet.'))
-                  : ListView.builder(
+    return _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null
+            ? Center(child: Text(_error!))
+            : _devices.isEmpty
+                ? const Center(child: Text('No Home Assistant devices synced yet.'))
+                : RefreshIndicator(
+                    onRefresh: _load,
+                    child: ListView.builder(
                       padding: const EdgeInsets.all(12),
                       itemCount: _devices.length,
                       itemBuilder: (context, idx) {
@@ -66,6 +63,6 @@ class _SmartHomeScreenState extends State<SmartHomeScreen> {
                         );
                       },
                     ),
-    );
+                  );
   }
 }

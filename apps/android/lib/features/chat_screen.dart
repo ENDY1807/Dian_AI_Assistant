@@ -42,9 +42,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('DIAN AI Chat')),
-      body: Column(
+    return Column(
         children: [
           Expanded(
             child: ListView.builder(
@@ -95,7 +93,6 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
         ],
-      ),
     );
   }
 }

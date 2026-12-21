@@ -42,16 +42,13 @@ class _MemoryScreenState extends State<MemoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Memory Center'),
-        actions: [IconButton(icon: const Icon(Icons.refresh), onPressed: _load)],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(child: Text(_error!))
-              : ListView.builder(
+    return _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null
+            ? Center(child: Text(_error!))
+            : RefreshIndicator(
+                onRefresh: _load,
+                child: ListView.builder(
                   padding: const EdgeInsets.all(12),
                   itemCount: _items.length,
                   itemBuilder: (context, idx) {
@@ -64,6 +61,6 @@ class _MemoryScreenState extends State<MemoryScreen> {
                     );
                   },
                 ),
-    );
+              );
   }
 }

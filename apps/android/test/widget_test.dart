@@ -11,5 +11,6 @@ void main() {
     expect(find.text('Chat'), findsOneWidget);
     expect(find.text('Memory'), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
+    expect(find.text('More'), findsOneWidget);
   });
 }
