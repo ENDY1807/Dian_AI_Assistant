@@ -18,6 +18,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? _incomingCall;
   List<dynamic> _approvals = [];
   final TextEditingController _macController = TextEditingController();
+  final TextEditingController _urlController = TextEditingController();
   String? _error;
   bool _loading = true;
   Timer? _pollTimer;
@@ -25,7 +26,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
-    _loadSavedMac();
+    _loadSavedPrefs();
     _refresh();
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pollLive());
   }
@@ -34,12 +35,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void dispose() {
     _pollTimer?.cancel();
     _macController.dispose();
+    _urlController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadSavedMac() async {
+  Future<void> _loadSavedPrefs() async {
     final saved = await widget.apiClient.getPcMac();
-    if (saved != null && mounted) _macController.text = saved;
+    final url = await widget.apiClient.getBaseUrl();
+    if (mounted) {
+      if (saved != null) _macController.text = saved;
+      _urlController.text = url;
+    }
   }
 
   Future<void> _pollLive() async {
@@ -153,18 +159,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+            Text(title, style: const TextStyle(color: Color(0xFFA1A1AA), fontSize: 12)),
             const SizedBox(height: 4),
-            Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+            Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w500)),
             const SizedBox(height: 4),
-            Text(sub, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11)),
-            const SizedBox(height: 8),
+            Text(sub, style: const TextStyle(color: Color(0xFF71717A), fontSize: 11)),
+            const SizedBox(height: 10),
             ClipRRect(
               borderRadius: BorderRadius.circular(999),
               child: LinearProgressIndicator(
                 value: (pct / 100).clamp(0.0, 1.0),
                 minHeight: 6,
-                backgroundColor: const Color(0xFF1E293B),
+                backgroundColor: const Color(0xFF1C1F26),
                 valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF38BDF8)),
               ),
             ),
@@ -190,12 +196,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   children: [
                     Card(
                       child: Padding(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.all(20),
                         child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                            const Text('Core server unreachable',
+                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+                            const SizedBox(height: 8),
+                            Text(_error!, style: const TextStyle(color: Color(0xFFA1A1AA), fontSize: 12)),
+                            const SizedBox(height: 16),
+                            TextField(
+                              controller: _urlController,
+                              decoration: const InputDecoration(
+                                labelText: 'Core Server URL (e.g. http://192.168.1.10:8000)',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
                             const SizedBox(height: 12),
-                            FilledButton(onPressed: _refresh, child: const Text('Retry')),
+                            Row(
+                              children: [
+                                FilledButton(
+                                  onPressed: () async {
+                                    await widget.apiClient.setBaseUrl(_urlController.text);
+                                    await _refresh();
+                                  },
+                                  child: const Text('Save & Connect'),
+                                ),
+                                const SizedBox(width: 8),
+                                OutlinedButton(onPressed: _refresh, child: const Text('Retry')),
+                              ],
+                            ),
                           ],
                         ),
                       ),

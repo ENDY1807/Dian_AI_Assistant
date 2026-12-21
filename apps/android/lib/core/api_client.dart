@@ -4,10 +4,24 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 class DianApiClient {
-  DianApiClient({required this.baseUrl});
+  DianApiClient({required String baseUrl}) : _defaultBaseUrl = baseUrl;
 
-  final String baseUrl;
+  final String _defaultBaseUrl;
+  String? _cachedBaseUrl;
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
+
+  Future<String> getBaseUrl() async {
+    if (_cachedBaseUrl != null) return _cachedBaseUrl!;
+    final saved = await _storage.read(key: 'core_base_url');
+    _cachedBaseUrl = (saved != null && saved.isNotEmpty) ? saved : _defaultBaseUrl;
+    return _cachedBaseUrl!;
+  }
+
+  Future<void> setBaseUrl(String url) async {
+    final normalized = url.trim().replaceAll(RegExp(r'/+$'), '');
+    _cachedBaseUrl = normalized;
+    await _storage.write(key: 'core_base_url', value: normalized);
+  }
 
   Future<String?> getAccessToken() => _storage.read(key: 'access_token');
   Future<void> savePcMac(String mac) => _storage.write(key: 'pc_mac_address', value: mac);
@@ -22,7 +36,10 @@ class DianApiClient {
   }
 
   Future<dynamic> _get(String path) async {
-    final resp = await http.get(Uri.parse('$baseUrl/api/v1$path'), headers: await _headers());
+    final base = await getBaseUrl();
+    final resp = await http
+        .get(Uri.parse('$base/api/v1$path'), headers: await _headers())
+        .timeout(const Duration(seconds: 8));
     if (resp.statusCode != 200) {
       throw Exception('GET $path failed (${resp.statusCode})');
     }
@@ -31,11 +48,14 @@ class DianApiClient {
   }
 
   Future<dynamic> _post(String path, [Map<String, dynamic>? body]) async {
-    final resp = await http.post(
-      Uri.parse('$baseUrl/api/v1$path'),
-      headers: await _headers(),
-      body: body != null ? jsonEncode(body) : null,
-    );
+    final base = await getBaseUrl();
+    final resp = await http
+        .post(
+          Uri.parse('$base/api/v1$path'),
+          headers: await _headers(),
+          body: body != null ? jsonEncode(body) : null,
+        )
+        .timeout(const Duration(seconds: 15));
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       final err = jsonDecode(resp.body);
       throw Exception(err['error']?['message'] ?? err['detail']?['message'] ?? 'POST $path failed (${resp.statusCode})');
@@ -45,11 +65,14 @@ class DianApiClient {
   }
 
   Future<dynamic> _patch(String path, Map<String, dynamic> body) async {
-    final resp = await http.patch(
-      Uri.parse('$baseUrl/api/v1$path'),
-      headers: await _headers(),
-      body: jsonEncode(body),
-    );
+    final base = await getBaseUrl();
+    final resp = await http
+        .patch(
+          Uri.parse('$base/api/v1$path'),
+          headers: await _headers(),
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 8));
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception('PATCH $path failed (${resp.statusCode})');
     }
@@ -57,7 +80,10 @@ class DianApiClient {
   }
 
   Future<void> _delete(String path) async {
-    final resp = await http.delete(Uri.parse('$baseUrl/api/v1$path'), headers: await _headers());
+    final base = await getBaseUrl();
+    final resp = await http
+        .delete(Uri.parse('$base/api/v1$path'), headers: await _headers())
+        .timeout(const Duration(seconds: 8));
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception('DELETE $path failed (${resp.statusCode})');
     }

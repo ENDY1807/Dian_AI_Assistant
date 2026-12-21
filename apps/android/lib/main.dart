@@ -19,34 +19,67 @@ class DianCompanionApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const bgObsidian = Color(0xFF070B12);
-    const panelDark = Color(0xFF0F1726);
+    const bgGraphite = Color(0xFF0E0F12);
+    const panelGraphite = Color(0xFF15171C);
+    const surfaceRaised = Color(0xFF1C1F26);
+    const textPrimary = Color(0xFFEDEDEF);
     const accentCyan = Color(0xFF38BDF8);
 
     return MaterialApp(
       title: 'Dian AI',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: bgObsidian,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: accentCyan,
-          brightness: Brightness.dark,
-          surface: panelDark,
+        scaffoldBackgroundColor: bgGraphite,
+        colorScheme: const ColorScheme.dark(
+          primary: textPrimary,
+          onPrimary: bgGraphite,
+          secondary: accentCyan,
+          surface: panelGraphite,
+          onSurface: textPrimary,
+          surfaceContainerHighest: surfaceRaised,
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF090E18),
+          backgroundColor: Color(0xFF111318),
+          foregroundColor: textPrimary,
           elevation: 0,
-        ),
-        cardTheme: CardThemeData(
-          color: panelDark.withValues(alpha: 0.85),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: const Color(0xFF94A3B8).withValues(alpha: 0.16)),
+          scrolledUnderElevation: 0,
+          titleTextStyle: TextStyle(
+            color: textPrimary,
+            fontSize: 16,
+            fontWeight: FontWeight.w500,
           ),
         ),
-        navigationBarTheme: const NavigationBarThemeData(
-          backgroundColor: Color(0xFF090E18),
-          indicatorColor: Color(0x2638BDF8),
+        cardTheme: CardThemeData(
+          color: panelGraphite,
+          elevation: 0,
+          margin: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: textPrimary,
+            foregroundColor: bgGraphite,
+            textStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: textPrimary,
+            side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+            textStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: const Color(0xFF111318),
+          indicatorColor: surfaceRaised,
+          labelTextStyle: WidgetStateProperty.all(
+            const TextStyle(fontSize: 11, fontWeight: FontWeight.w500),
+          ),
         ),
       ),
       home: DianShell(apiClient: apiClient),
@@ -85,11 +118,11 @@ class _DianShellState extends State<DianShell> {
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Status'),
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
-          NavigationDestination(icon: Icon(Icons.psychology_outlined), label: 'Memory'),
-          NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.grid_view_outlined), label: 'More'),
+          NavigationDestination(icon: Icon(Icons.dashboard_outlined, size: 20), label: 'Status'),
+          NavigationDestination(icon: Icon(Icons.chat_bubble_outline, size: 20), label: 'Chat'),
+          NavigationDestination(icon: Icon(Icons.psychology_outlined, size: 20), label: 'Memory'),
+          NavigationDestination(icon: Icon(Icons.home_outlined, size: 20), label: 'Home'),
+          NavigationDestination(icon: Icon(Icons.grid_view_outlined, size: 20), label: 'More'),
         ],
       ),
     );
