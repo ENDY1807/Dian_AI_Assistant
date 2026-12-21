@@ -99,6 +99,52 @@ class DianShell extends StatefulWidget {
 class _DianShellState extends State<DianShell> {
   int _index = 0;
 
+  Future<void> _openConnectionSettings() async {
+    final urlCtrl = TextEditingController(text: await widget.apiClient.getBaseUrl());
+    final keyCtrl = TextEditingController(text: (await widget.apiClient.getGeminiApiKey()) ?? '');
+    if (!mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Connection & AI Settings'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: urlCtrl,
+              decoration: const InputDecoration(
+                labelText: 'PC Core URL',
+                hintText: 'http://192.168.1.4:8000',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: keyCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Gemini API Key (optional mobile fallback)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () async {
+              await widget.apiClient.setBaseUrl(urlCtrl.text);
+              await widget.apiClient.saveGeminiApiKey(keyCtrl.text);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = [
@@ -112,7 +158,16 @@ class _DianShellState extends State<DianShell> {
     final titles = ['Dian AI', 'AI Chat', 'Memory Center', 'Smart Home', 'Command Center'];
 
     return Scaffold(
-      appBar: AppBar(title: Text(titles[_index])),
+      appBar: AppBar(
+        title: Text(titles[_index]),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.tune, size: 20),
+            tooltip: 'Connection & AI Settings',
+            onPressed: _openConnectionSettings,
+          ),
+        ],
+      ),
       body: pages[_index],
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,

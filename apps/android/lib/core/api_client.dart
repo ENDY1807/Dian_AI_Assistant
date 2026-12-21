@@ -26,6 +26,8 @@ class DianApiClient {
   Future<String?> getAccessToken() => _storage.read(key: 'access_token');
   Future<void> savePcMac(String mac) => _storage.write(key: 'pc_mac_address', value: mac);
   Future<String?> getPcMac() => _storage.read(key: 'pc_mac_address');
+  Future<void> saveGeminiApiKey(String key) => _storage.write(key: 'gemini_api_key', value: key.trim());
+  Future<String?> getGeminiApiKey() => _storage.read(key: 'gemini_api_key');
 
   Future<Map<String, String>> _headers() async {
     final token = await getAccessToken();
@@ -144,8 +146,54 @@ class DianApiClient {
     return data['id'] as String;
   }
 
-  Future<Map<String, dynamic>> sendChatMessage(String conversationId, String content) async =>
-      Map<String, dynamic>.from(await _post('/chat/conversations/$conversationId/messages', {'content': content}));
+  Future<Map<String, dynamic>> sendChatMessage(String conversationId, String content) async {
+    try {
+      return Map<String, dynamic>.from(
+        await _post('/chat/conversations/$conversationId/messages', {'content': content}),
+      );
+    } catch (e) {
+      final geminiKey = await getGeminiApiKey();
+      if (geminiKey == null || geminiKey.isEmpty) rethrow;
+      return await _chatDirectGemini(geminiKey, content);
+    }
+  }
+
+  Future<Map<String, dynamic>> _chatDirectGemini(String apiKey, String content) async {
+    const models = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.5-flash'];
+    for (final m in models) {
+      final resp = await http
+          .post(
+            Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$apiKey'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'systemInstruction': {
+                'parts': [
+                  {'text': 'You are Dian AI, a calm, accurate personal AI assistant.'}
+                ]
+              },
+              'contents': [
+                {
+                  'role': 'user',
+                  'parts': [
+                    {'text': content}
+                  ]
+                }
+              ],
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final candidates = (data['candidates'] as List<dynamic>?) ?? [];
+        final parts = candidates.isNotEmpty
+            ? ((candidates[0]['content']?['parts'] as List<dynamic>?) ?? [])
+            : [];
+        final text = parts.map((p) => p['text']?.toString() ?? '').join();
+        return {'role': 'assistant', 'content': text, 'model': '$m (mobile)'};
+      }
+    }
+    throw Exception('Unable to reach PC Core or Gemini API.');
+  }
 
   // Voice & Calls
   Future<Map<String, dynamic>> fetchVoiceState() async =>

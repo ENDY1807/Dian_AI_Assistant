@@ -26,8 +26,17 @@ class _ChatScreenState extends State<ChatScreen> {
     });
 
     try {
-      _conversationId ??= await widget.apiClient.createConversation('Android Session');
-      final reply = await widget.apiClient.sendChatMessage(_conversationId!, text);
+      String convId = _conversationId ?? 'mobile-direct';
+      if (_conversationId == null) {
+        try {
+          convId = await widget.apiClient.createConversation('Android Session');
+          _conversationId = convId;
+        } catch (e) {
+          final key = await widget.apiClient.getGeminiApiKey();
+          if (key == null || key.isEmpty) rethrow;
+        }
+      }
+      final reply = await widget.apiClient.sendChatMessage(convId, text);
       setState(() {
         _messages.add({'role': 'assistant', 'content': reply['content']?.toString() ?? ''});
       });
