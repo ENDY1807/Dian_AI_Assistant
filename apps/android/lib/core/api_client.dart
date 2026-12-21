@@ -4,9 +4,21 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 class DianApiClient {
-  DianApiClient({required String baseUrl}) : _defaultBaseUrl = baseUrl;
+  DianApiClient({
+    required String baseUrl,
+    this.supabaseUrl = const String.fromEnvironment(
+      'SUPABASE_URL',
+      defaultValue: 'https://djphnoedgbjrufbbcgzh.supabase.co',
+    ),
+    this.supabasePublishableKey = const String.fromEnvironment(
+      'SUPABASE_PUBLISHABLE_KEY',
+      defaultValue: 'sb_publishable_eGR9mxKY-MXvVQzn8iyRFA_66XMovmH',
+    ),
+  }) : _defaultBaseUrl = baseUrl;
 
   final String _defaultBaseUrl;
+  final String supabaseUrl;
+  final String supabasePublishableKey;
   String? _cachedBaseUrl;
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
 
@@ -91,23 +103,97 @@ class DianApiClient {
     }
   }
 
+  Map<String, String> get _supabaseHeaders => {
+        'apikey': supabasePublishableKey,
+        'Authorization': 'Bearer $supabasePublishableKey',
+        'Content-Type': 'application/json',
+      };
+
+  Future<Map<String, dynamic>?> _fetchSupabaseTelemetry() async {
+    if (supabaseUrl.isEmpty || supabasePublishableKey.isEmpty) return null;
+    final resp = await http
+        .get(
+          Uri.parse('$supabaseUrl/rest/v1/pc_telemetry?id=eq.default&limit=1'),
+          headers: _supabaseHeaders,
+        )
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) return null;
+    final rows = jsonDecode(resp.body) as List<dynamic>;
+    if (rows.isEmpty) return null;
+    return Map<String, dynamic>.from(rows.first as Map);
+  }
+
+  Future<void> _queueSupabaseCommand(String commandType, Map<String, dynamic> payload) async {
+    final resp = await http
+        .post(
+          Uri.parse('$supabaseUrl/rest/v1/pc_commands'),
+          headers: _supabaseHeaders,
+          body: jsonEncode({
+            'command_type': commandType,
+            'payload': payload,
+            'status': 'pending',
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Supabase relay command failed (${resp.statusCode})');
+    }
+  }
+
   // System & PC Control
-  Future<Map<String, dynamic>> fetchSystemStatus() async =>
-      Map<String, dynamic>.from(await _get('/system/status'));
+  Future<Map<String, dynamic>> fetchSystemStatus() async {
+    try {
+      return Map<String, dynamic>.from(await _get('/system/status'));
+    } catch (_) {
+      final relay = await _fetchSupabaseTelemetry();
+      if (relay != null) {
+        return {
+          'status': 'cloud_relay',
+          'enabled_agents': 11,
+          'total_agents': 11,
+          'emergency_stop': relay['emergency_stop'] == true,
+        };
+      }
+      rethrow;
+    }
+  }
 
   Future<Map<String, dynamic>> toggleEmergencyStop(bool active) async =>
       Map<String, dynamic>.from(await _post('/system/emergency-stop', {'active': active, 'reason': 'Android App'}));
 
-  Future<Map<String, dynamic>> fetchPcMetrics() async =>
-      Map<String, dynamic>.from(await _get('/pc/metrics'));
+  Future<Map<String, dynamic>> fetchPcMetrics() async {
+    try {
+      return Map<String, dynamic>.from(await _get('/pc/metrics'));
+    } catch (_) {
+      final relay = await _fetchSupabaseTelemetry();
+      if (relay != null) return relay;
+      rethrow;
+    }
+  }
 
-  Future<void> sendPcPower(String action) async =>
+  Future<void> sendPcPower(String action) async {
+    try {
       await _post('/pc/power', {'action': action, 'confirmed': true});
+    } catch (_) {
+      await _queueSupabaseCommand('power', {'action': action});
+    }
+  }
 
-  Future<void> cancelShutdown() async => await _post('/pc/cancel-shutdown');
+  Future<void> cancelShutdown() async {
+    try {
+      await _post('/pc/cancel-shutdown');
+    } catch (_) {
+      await _queueSupabaseCommand('cancel_shutdown', {});
+    }
+  }
 
-  Future<void> wakeOnLanViaCore(String macAddress) async =>
+  Future<void> wakeOnLanViaCore(String macAddress) async {
+    try {
       await _post('/pc/wake', {'mac_address': macAddress});
+    } catch (_) {
+      await _queueSupabaseCommand('wake', {'mac_address': macAddress});
+    }
+  }
 
   /// Sends a 102-byte Wake-on-LAN magic packet directly over local Wi-Fi/LAN UDP broadcast.
   Future<void> sendWakeOnLanLocal(
@@ -133,8 +219,13 @@ class DianApiClient {
   }
 
   // AI Models & Chat
-  Future<Map<String, dynamic>> fetchModelUsage() async =>
-      Map<String, dynamic>.from(await _get('/models/usage'));
+  Future<Map<String, dynamic>> fetchModelUsage() async {
+    try {
+      return Map<String, dynamic>.from(await _get('/models/usage'));
+    } catch (_) {
+      return {'summary': {'total_requests': 0, 'total_prompt_tokens': 0, 'total_completion_tokens': 0}};
+    }
+  }
 
   Future<List<dynamic>> fetchModelProviders() async {
     final data = await _get('/models/providers') as Map<String, dynamic>;
@@ -203,8 +294,12 @@ class DianApiClient {
       Map<String, dynamic>.from(await _post('/voice/state', {'state': state}));
 
   Future<Map<String, dynamic>?> fetchIncomingCall() async {
-    final res = await _get('/calls/incoming');
-    return res == null ? null : Map<String, dynamic>.from(res);
+    try {
+      final res = await _get('/calls/incoming');
+      return res == null ? null : Map<String, dynamic>.from(res);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<Map<String, dynamic>> triggerTestCall() async =>
@@ -234,8 +329,13 @@ class DianApiClient {
   Future<List<dynamic>> fetchNotifications() async => List<dynamic>.from(await _get('/notifications'));
   Future<void> ackNotification(String id) async => await _post('/notifications/$id/ack');
 
-  Future<List<dynamic>> fetchPendingApprovals() async =>
-      List<dynamic>.from(await _get('/approvals?status=pending'));
+  Future<List<dynamic>> fetchPendingApprovals() async {
+    try {
+      return List<dynamic>.from(await _get('/approvals?status=pending'));
+    } catch (_) {
+      return [];
+    }
+  }
   Future<void> decideApproval(String id, String decision) async =>
       await _post('/approvals/$id/decide', {'decision': decision});
 

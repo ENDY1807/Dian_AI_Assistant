@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, status
@@ -12,6 +13,7 @@ from app.core.rate_limit import SlidingWindowRateLimiter
 from app.db.base import Base
 from app.db.seed import seed_default_agents
 from app.db.session import AsyncSessionLocal, engine
+from app.services.supabase_relay import supabase_relay_loop
 
 
 def create_app() -> FastAPI:
@@ -28,7 +30,18 @@ def create_app() -> FastAPI:
             await conn.run_sync(Base.metadata.create_all)
         async with AsyncSessionLocal() as session:
             await seed_default_agents(session)
-        yield
+        relay_task = (
+            asyncio.create_task(supabase_relay_loop())
+            if settings.app_env != "test"
+            else None
+        )
+        try:
+            yield
+        finally:
+            if relay_task is not None:
+                relay_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await relay_task
 
     app = FastAPI(
         title=settings.app_name,
