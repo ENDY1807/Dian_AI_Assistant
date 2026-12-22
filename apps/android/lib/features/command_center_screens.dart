@@ -2,16 +2,21 @@ import 'package:flutter/material.dart';
 import '../core/api_client.dart';
 
 class CommandCenterMoreScreen extends StatefulWidget {
-  const CommandCenterMoreScreen({super.key, required this.apiClient});
+  const CommandCenterMoreScreen({
+    super.key,
+    required this.apiClient,
+    this.initialSection = 'agents',
+  });
 
   final DianApiClient apiClient;
+  final String initialSection;
 
   @override
   State<CommandCenterMoreScreen> createState() => _CommandCenterMoreScreenState();
 }
 
 class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
-  String _section = 'agents';
+  late String _section;
   List<dynamic> _items = [];
   Map<String, dynamic>? _voiceState;
   Map<String, dynamic>? _usage;
@@ -22,7 +27,17 @@ class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
   @override
   void initState() {
     super.initState();
+    _section = widget.initialSection;
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant CommandCenterMoreScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialSection != widget.initialSection) {
+      setState(() => _section = widget.initialSection);
+      _load();
+    }
   }
 
   Future<void> _load() async {

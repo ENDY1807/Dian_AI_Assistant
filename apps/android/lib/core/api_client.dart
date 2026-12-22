@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 class DianApiClient {
   DianApiClient({
@@ -20,6 +21,7 @@ class DianApiClient {
   final String supabaseUrl;
   final String supabasePublishableKey;
   DateTime? _coreDownUntil;
+  Map<String, dynamic>? _cachedTelemetry;
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
 
   bool get _shouldSkipCore =>
@@ -80,6 +82,7 @@ class DianApiClient {
   }
 
   Future<dynamic> _patch(String path, Map<String, dynamic> body) async {
+    if (_shouldSkipCore) throw Exception('Core offline');
     final resp = await http
         .patch(
           Uri.parse('$_defaultBaseUrl/api/v1$path'),
@@ -94,6 +97,7 @@ class DianApiClient {
   }
 
   Future<void> _delete(String path) async {
+    if (_shouldSkipCore) throw Exception('Core offline');
     final resp = await http
         .delete(Uri.parse('$_defaultBaseUrl/api/v1$path'), headers: await _headers())
         .timeout(const Duration(seconds: 3));
@@ -115,11 +119,19 @@ class DianApiClient {
           Uri.parse('$supabaseUrl/rest/v1/pc_telemetry?id=eq.default&limit=1'),
           headers: _supabaseHeaders,
         )
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 6));
     if (resp.statusCode != 200) return null;
     final rows = jsonDecode(resp.body) as List<dynamic>;
     if (rows.isEmpty) return null;
-    return Map<String, dynamic>.from(rows.first as Map);
+    _cachedTelemetry = Map<String, dynamic>.from(rows.first as Map);
+    return _cachedTelemetry;
+  }
+
+  Future<Map<String, dynamic>> _getSnapshot() async {
+    final telemetry = await _fetchSupabaseTelemetry() ?? _cachedTelemetry;
+    final snap = telemetry?['snapshot_json'];
+    if (snap is Map) return Map<String, dynamic>.from(snap);
+    return {};
   }
 
   Future<void> _queueSupabaseCommand(String commandType, Map<String, dynamic> payload) async {
@@ -139,6 +151,31 @@ class DianApiClient {
     }
   }
 
+  // Daily Chat History Persistence (per day: YYYY-MM-DD)
+  Future<Map<String, List<Map<String, String>>>> loadDailyChatHistory() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('dian_daily_chat_history');
+    if (raw == null || raw.isEmpty) return {};
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    return decoded.map(
+      (date, list) => MapEntry(
+        date,
+        (list as List<dynamic>)
+            .map((e) => Map<String, String>.from(e as Map))
+            .toList(),
+      ),
+    );
+  }
+
+  Future<void> saveDailyChatMessage(String dateKey, Map<String, String> message) async {
+    final prefs = await SharedPreferences.getInstance();
+    final history = await loadDailyChatHistory();
+    final dayList = history[dateKey] ?? <Map<String, String>>[];
+    dayList.add(message);
+    history[dateKey] = dayList;
+    await prefs.setString('dian_daily_chat_history', jsonEncode(history));
+  }
+
   // System & PC Control
   Future<Map<String, dynamic>> fetchSystemStatus() async {
     try {
@@ -146,10 +183,13 @@ class DianApiClient {
     } catch (_) {
       final relay = await _fetchSupabaseTelemetry();
       if (relay != null) {
+        final snap = await _getSnapshot();
+        final agents = (snap['agents'] as List<dynamic>?) ?? [];
+        final enabled = agents.where((a) => a['is_enabled'] == true).length;
         return {
           'status': 'cloud_relay',
-          'enabled_agents': 11,
-          'total_agents': 11,
+          'enabled_agents': agents.isNotEmpty ? enabled : 11,
+          'total_agents': agents.isNotEmpty ? agents.length : 11,
           'emergency_stop': relay['emergency_stop'] == true,
         };
       }
@@ -183,6 +223,14 @@ class DianApiClient {
       await _post('/pc/cancel-shutdown');
     } catch (_) {
       await _queueSupabaseCommand('cancel_shutdown', {});
+    }
+  }
+
+  Future<void> runPcAction(String action, [String target = '']) async {
+    try {
+      await _post('/pc/action', {'action': action, 'target': target});
+    } catch (_) {
+      await _queueSupabaseCommand('pc_action', {'action': action, 'target': target});
     }
   }
 
@@ -222,13 +270,22 @@ class DianApiClient {
     try {
       return Map<String, dynamic>.from(await _get('/models/usage'));
     } catch (_) {
+      final snap = await _getSnapshot();
+      final usage = snap['usage'];
+      if (usage is Map) return Map<String, dynamic>.from(usage);
       return {'summary': {'total_requests': 0, 'total_prompt_tokens': 0, 'total_completion_tokens': 0}};
     }
   }
 
   Future<List<dynamic>> fetchModelProviders() async {
-    final data = await _get('/models/providers') as Map<String, dynamic>;
-    return (data['providers'] as List<dynamic>?) ?? [];
+    try {
+      final data = await _get('/models/providers') as Map<String, dynamic>;
+      return (data['providers'] as List<dynamic>?) ?? [];
+    } catch (_) {
+      return [
+        {'provider': 'gemini', 'status': 'connected', 'default_model': 'gemini-3.5-flash-lite'}
+      ];
+    }
   }
 
   Future<String> createConversation(String title) async {
@@ -267,7 +324,7 @@ class DianApiClient {
     final cmdId = rows.first['id'] as String;
 
     for (var i = 0; i < 30; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 600));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
       final poll = await http
           .get(
             Uri.parse('$supabaseUrl/rest/v1/pc_commands?id=eq.$cmdId&limit=1'),
@@ -297,8 +354,13 @@ class DianApiClient {
   }
 
   // Voice & Calls
-  Future<Map<String, dynamic>> fetchVoiceState() async =>
-      Map<String, dynamic>.from(await _get('/voice/state'));
+  Future<Map<String, dynamic>> fetchVoiceState() async {
+    try {
+      return Map<String, dynamic>.from(await _get('/voice/state'));
+    } catch (_) {
+      return {'state': 'idle', 'profile': {'wake_word': 'Dian wake up'}};
+    }
+  }
 
   Future<Map<String, dynamic>> setVoiceState(String state) async =>
       Map<String, dynamic>.from(await _post('/voice/state', {'state': state}));
@@ -321,22 +383,50 @@ class DianApiClient {
   Future<Map<String, dynamic>> respondToCall(String callId, String action) async =>
       Map<String, dynamic>.from(await _post('/calls/$callId/respond', {'action': action}));
 
-  // Memory, Agents, Tasks, Notifications, Logs, Approvals, Devices, Smart Home, Research
-  Future<List<dynamic>> fetchMemories() async => List<dynamic>.from(await _get('/memory'));
+  // Snapshot-backed menus (work both locally & over Supabase Cloud Relay)
+  Future<List<dynamic>> fetchMemories() async {
+    try {
+      return List<dynamic>.from(await _get('/memory'));
+    } catch (_) {
+      return List<dynamic>.from((await _getSnapshot())['memories'] as List? ?? []);
+    }
+  }
+
   Future<void> createMemory(String layer, String content) async =>
       await _post('/memory', {'layer': layer, 'content': content, 'importance_score': 0.8});
   Future<void> deleteMemory(String id) async => await _delete('/memory/$id');
 
-  Future<List<dynamic>> fetchAgents() async => List<dynamic>.from(await _get('/agents'));
+  Future<List<dynamic>> fetchAgents() async {
+    try {
+      return List<dynamic>.from(await _get('/agents'));
+    } catch (_) {
+      return List<dynamic>.from((await _getSnapshot())['agents'] as List? ?? []);
+    }
+  }
+
   Future<void> toggleAgent(String slug, bool enabled) async =>
       await _patch('/agents/$slug', {'is_enabled': !enabled});
 
-  Future<List<dynamic>> fetchTasks() async => List<dynamic>.from(await _get('/tasks'));
+  Future<List<dynamic>> fetchTasks() async {
+    try {
+      return List<dynamic>.from(await _get('/tasks'));
+    } catch (_) {
+      return List<dynamic>.from((await _getSnapshot())['tasks'] as List? ?? []);
+    }
+  }
+
   Future<void> createTask(String title) async =>
       await _post('/tasks', {'title': title, 'priority': 'normal'});
   Future<void> completeTask(String id) async => await _patch('/tasks/$id', {'status': 'completed'});
 
-  Future<List<dynamic>> fetchNotifications() async => List<dynamic>.from(await _get('/notifications'));
+  Future<List<dynamic>> fetchNotifications() async {
+    try {
+      return List<dynamic>.from(await _get('/notifications'));
+    } catch (_) {
+      return List<dynamic>.from((await _getSnapshot())['notifications'] as List? ?? []);
+    }
+  }
+
   Future<void> ackNotification(String id) async => await _post('/notifications/$id/ack');
 
   Future<List<dynamic>> fetchPendingApprovals() async {
@@ -346,11 +436,39 @@ class DianApiClient {
       return [];
     }
   }
+
   Future<void> decideApproval(String id, String decision) async =>
       await _post('/approvals/$id/decide', {'decision': decision});
 
-  Future<List<dynamic>> fetchDevices() async => List<dynamic>.from(await _get('/devices'));
-  Future<List<dynamic>> fetchAuditLogs() async => List<dynamic>.from(await _get('/audit-logs?limit=30'));
-  Future<List<dynamic>> fetchResearchReports() async => List<dynamic>.from(await _get('/research'));
-  Future<List<dynamic>> fetchSmartHomeDevices() async => List<dynamic>.from(await _get('/smart-home/devices'));
+  Future<List<dynamic>> fetchDevices() async {
+    try {
+      return List<dynamic>.from(await _get('/devices'));
+    } catch (_) {
+      return List<dynamic>.from((await _getSnapshot())['devices'] as List? ?? []);
+    }
+  }
+
+  Future<List<dynamic>> fetchAuditLogs() async {
+    try {
+      return List<dynamic>.from(await _get('/audit-logs?limit=30'));
+    } catch (_) {
+      return List<dynamic>.from((await _getSnapshot())['logs'] as List? ?? []);
+    }
+  }
+
+  Future<List<dynamic>> fetchResearchReports() async {
+    try {
+      return List<dynamic>.from(await _get('/research'));
+    } catch (_) {
+      return List<dynamic>.from((await _getSnapshot())['research'] as List? ?? []);
+    }
+  }
+
+  Future<List<dynamic>> fetchSmartHomeDevices() async {
+    try {
+      return List<dynamic>.from(await _get('/smart-home/devices'));
+    } catch (_) {
+      return List<dynamic>.from((await _getSnapshot())['smart_home'] as List? ?? []);
+    }
+  }
 }

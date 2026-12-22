@@ -309,6 +309,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               spacing: 8,
                               runSpacing: 8,
                               children: [
+                                FilledButton.icon(
+                                  onPressed: _wakePc,
+                                  icon: const Icon(Icons.power_settings_new, size: 16),
+                                  label: const Text('ON (WoL)'),
+                                ),
                                 OutlinedButton.icon(
                                   onPressed: () => _confirmPower('sleep'),
                                   icon: const Icon(Icons.bedtime_outlined, size: 16),
@@ -327,20 +332,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               ],
                             ),
                             const SizedBox(height: 10),
-                            Row(
+                            TextField(
+                              controller: _macController,
+                              decoration: const InputDecoration(
+                                labelText: 'Target PC MAC Address',
+                                hintText: 'AA:BB:CC:DD:EE:FF',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
                               children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _macController,
-                                    decoration: const InputDecoration(
-                                      hintText: 'PC MAC (AA:BB:CC:DD:EE:FF)',
-                                      isDense: true,
-                                      border: OutlineInputBorder(),
-                                    ),
-                                  ),
+                                OutlinedButton.icon(
+                                  onPressed: () => widget.apiClient.runPcAction('launch_app', 'chrome'),
+                                  icon: const Icon(Icons.open_in_browser, size: 16),
+                                  label: const Text('Chrome'),
                                 ),
-                                const SizedBox(width: 8),
-                                FilledButton(onPressed: _wakePc, child: const Text('Wake PC')),
+                                OutlinedButton.icon(
+                                  onPressed: () => widget.apiClient.runPcAction('play_youtube', 'lofi hip hop'),
+                                  icon: const Icon(Icons.play_circle_outline, size: 16),
+                                  label: const Text('YouTube'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () => widget.apiClient.runPcAction('play_music', ''),
+                                  icon: const Icon(Icons.music_note, size: 16),
+                                  label: const Text('Play Music'),
+                                ),
                               ],
                             ),
                           ],

@@ -19,8 +19,12 @@ CREATE TABLE IF NOT EXISTS public.pc_telemetry (
     uptime_seconds INTEGER NOT NULL DEFAULT 0,
     process_count INTEGER NOT NULL DEFAULT 0,
     emergency_stop BOOLEAN NOT NULL DEFAULT FALSE,
+    snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.pc_telemetry
+    ADD COLUMN IF NOT EXISTS snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS public.pc_commands (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

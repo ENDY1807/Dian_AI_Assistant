@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'core/api_client.dart';
+import 'features/call_screen.dart';
 import 'features/chat_screen.dart';
 import 'features/command_center_screens.dart';
 import 'features/dashboard_screen.dart';
@@ -97,24 +98,38 @@ class _DianShellState extends State<DianShell> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      DashboardScreen(apiClient: widget.apiClient),
-      ChatScreen(apiClient: widget.apiClient),
-      MemoryScreen(apiClient: widget.apiClient),
-      SmartHomeScreen(apiClient: widget.apiClient),
-      CommandCenterMoreScreen(apiClient: widget.apiClient),
-    ];
-
-    final navItems = const [
-      (Icons.dashboard_outlined, 'Status'),
-      (Icons.chat_bubble_outline, 'AI Chat'),
-      (Icons.psychology_outlined, 'Memory Center'),
-      (Icons.home_outlined, 'Smart Home'),
-      (Icons.grid_view_outlined, 'Command Center'),
+    final navItems = <(IconData, String, Widget)>[
+      (Icons.dashboard_outlined, 'Dashboard', DashboardScreen(apiClient: widget.apiClient)),
+      (Icons.chat_bubble_outline, 'AI Chat', ChatScreen(apiClient: widget.apiClient)),
+      (Icons.mic_none, 'Voice Assistant', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'voice')),
+      (Icons.psychology_outlined, 'Memory Center', MemoryScreen(apiClient: widget.apiClient)),
+      (Icons.smart_toy_outlined, 'Agent Management', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'agents')),
+      (Icons.bolt_outlined, 'Automation Center', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'tasks')),
+      (Icons.notifications_none, 'Notification Center', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'notifications')),
+      (Icons.monitor_outlined, 'PC Control', DashboardScreen(apiClient: widget.apiClient)),
+      (Icons.devices_outlined, 'Device Management', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'devices')),
+      (Icons.home_outlined, 'Smart Home', SmartHomeScreen(apiClient: widget.apiClient)),
+      (Icons.public_outlined, 'Research History', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'research')),
+      (Icons.check_box_outlined, 'Task Manager', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'tasks')),
+      (Icons.history, 'Activity Logs', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'logs')),
+      (Icons.tune, 'Model Settings', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'models')),
     ];
 
     return Scaffold(
-      appBar: AppBar(title: Text(navItems[_index].$2)),
+      appBar: AppBar(
+        title: Text(navItems[_index].$2),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.call_outlined, size: 20),
+            tooltip: 'Real-time AI Call',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => CallScreen(apiClient: widget.apiClient)),
+              );
+            },
+          ),
+        ],
+      ),
       drawer: Drawer(
         child: SafeArea(
           child: Column(
@@ -141,39 +156,43 @@ class _DianShellState extends State<DianShell> {
                 ),
               ),
               Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
-              const SizedBox(height: 8),
-              for (var i = 0; i < navItems.length; i++)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                  child: ListTile(
-                    dense: true,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    selected: _index == i,
-                    selectedTileColor: const Color(0xFF1C1F26),
-                    leading: Icon(
-                      navItems[i].$1,
-                      size: 18,
-                      color: _index == i ? const Color(0xFFEDEDEF) : const Color(0xFFA1A1AA),
-                    ),
-                    title: Text(
-                      navItems[i].$2,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: _index == i ? FontWeight.w500 : FontWeight.w400,
+              Expanded(
+                child: ListView.builder(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  itemCount: navItems.length,
+                  itemBuilder: (context, i) => Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                    child: ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      selected: _index == i,
+                      selectedTileColor: const Color(0xFF1C1F26),
+                      leading: Icon(
+                        navItems[i].$1,
+                        size: 18,
                         color: _index == i ? const Color(0xFFEDEDEF) : const Color(0xFFA1A1AA),
                       ),
+                      title: Text(
+                        navItems[i].$2,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: _index == i ? FontWeight.w500 : FontWeight.w400,
+                          color: _index == i ? const Color(0xFFEDEDEF) : const Color(0xFFA1A1AA),
+                        ),
+                      ),
+                      onTap: () {
+                        setState(() => _index = i);
+                        Navigator.pop(context);
+                      },
                     ),
-                    onTap: () {
-                      setState(() => _index = i);
-                      Navigator.pop(context);
-                    },
                   ),
                 ),
+              ),
             ],
           ),
         ),
       ),
-      body: pages[_index],
+      body: navItems[_index].$3,
     );
   }
 }

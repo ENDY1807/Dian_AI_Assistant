@@ -99,6 +99,7 @@ export function App() {
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatSending, setChatSending] = useState(false);
   const [convId, setConvId] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<any[]>([]);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const [newMemLayer, setNewMemLayer] = useState("semantic");
@@ -116,7 +117,7 @@ export function App() {
   async function loadAll() {
     try {
       setError(null);
-      const [st, meData, pc, usg, ag, dv, ev, nf, ap, tk, lg, mm, pr, rs, sh, vc] =
+      const [st, meData, pc, usg, ag, dv, ev, nf, ap, tk, lg, mm, pr, rs, sh, vc, convs] =
         await Promise.all([
           dianClient.request<any>("/system/status"),
           dianClient.request<any>("/auth/me"),
@@ -134,6 +135,7 @@ export function App() {
           dianClient.request<any[]>("/research"),
           dianClient.request<any[]>("/smart-home/devices"),
           dianClient.request<any>("/voice/state"),
+          dianClient.request<any[]>("/chat/conversations"),
         ]);
       setStatus(st);
       setMe(meData);
@@ -152,6 +154,14 @@ export function App() {
       setResearch(rs);
       setSmartDevices(sh);
       setVoiceState(vc);
+      setConversations(convs);
+      const todayTitle = `Session ${new Date().toISOString().slice(0, 10)}`;
+      const existing = convs.find((c) => c.title === todayTitle) || convs[0];
+      if (existing && !convId) {
+        setConvId(existing.id);
+        const msgs = await dianClient.request<any[]>(`/chat/conversations/${existing.id}/messages`);
+        setChatMessages(msgs);
+      }
     } catch (e: any) {
       setError(e.message);
     }
@@ -264,12 +274,14 @@ export function App() {
     setChatSending(true);
     try {
       if (!activeConv) {
+        const todayTitle = `Session ${new Date().toISOString().slice(0, 10)}`;
         const conv = await dianClient.request<any>("/chat/conversations", {
           method: "POST",
-          body: JSON.stringify({ title: "Desktop Session" }),
+          body: JSON.stringify({ title: todayTitle }),
         });
         activeConv = conv.id;
         setConvId(activeConv);
+        setConversations((prev) => [conv, ...prev]);
       }
       const reply = await dianClient.request<any>(`/chat/conversations/${activeConv}/messages`, {
         method: "POST",
@@ -488,10 +500,11 @@ export function App() {
                   <div className="muted">Host MAC: {pcMetrics?.mac_address ?? "not detected"} • Protected by confirmation & audit logging</div>
                 </div>
                 <div className="row">
-                  <button className="btn" onClick={() => void handlePower("sleep")}><Moon size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />Sleep</button>
+                  <button className="btn" onClick={() => void sendWakeOnLan()}><Power size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />ON (WoL)</button>
+                  <button className="btn btn-secondary" onClick={() => void handlePower("sleep")}><Moon size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />Sleep</button>
                   <button className="btn btn-warn" onClick={() => void handlePower("restart")}><RotateCcw size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />Restart</button>
                   <button className="btn btn-danger" onClick={() => void handlePower("shutdown")}><Power size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />Shutdown</button>
-                  <button className="btn" onClick={() => void cancelShutdown()}>Cancel</button>
+                  <button className="btn btn-secondary" onClick={() => void cancelShutdown()}>Cancel</button>
                 </div>
               </div>
               <div className="row">
@@ -516,6 +529,25 @@ export function App() {
 
         {page === "chat" && (
           <div className="chat-shell">
+            {conversations.length > 0 && (
+              <div className="row" style={{ padding: "10px 16px", borderBottom: "1px solid var(--panel-border)", overflowX: "auto" }}>
+                <span className="muted">Daily History:</span>
+                {conversations.slice(0, 7).map((c) => (
+                  <button
+                    key={c.id}
+                    className={`badge ${convId === c.id ? "active" : ""}`}
+                    style={{ cursor: "pointer" }}
+                    onClick={async () => {
+                      setConvId(c.id);
+                      const msgs = await dianClient.request<any[]>(`/chat/conversations/${c.id}/messages`);
+                      setChatMessages(msgs);
+                    }}
+                  >
+                    {c.title}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="chat-messages">
               {chatMessages.length === 0 && (
                 <div className="muted" style={{ margin: "auto", textAlign: "center" }}>

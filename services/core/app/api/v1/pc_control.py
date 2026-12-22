@@ -13,8 +13,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import AuthContext, get_auth_context
 from app.db.session import get_db
 from app.services.audit import record_audit_event
+from app.services.pc_actions import (
+    close_application,
+    discover_installed_apps,
+    launch_application,
+    play_music,
+    play_youtube,
+    send_media_key,
+)
 
 router = APIRouter(prefix="/pc", tags=["PC Control"])
+
+
+class PcActionRequest(BaseModel):
+    action: Literal["launch_app", "close_app", "play_youtube", "play_music", "media_key"]
+    target: str = Field(default="", max_length=300)
 
 MAC_REGEX = re.compile(r"^[0-9a-fA-F]{2}([:\-]?[0-9a-fA-F]{2}){5}$")
 
@@ -205,3 +218,46 @@ async def cancel_shutdown(
         agent_slug="pc_control",
     )
     return {"status": "cancelled"}
+
+
+@router.get("/apps")
+async def list_pc_apps(ctx: AuthContext = Depends(get_auth_context)) -> dict[str, list[str]]:
+    """List installed Start Menu/Desktop apps discovered on the Windows host."""
+    apps = sorted(discover_installed_apps().keys())
+    return {"apps": apps[:100]}
+
+
+@router.post("/action")
+async def run_pc_action(
+    payload: PcActionRequest,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, object]:
+    """Execute a PC action (launch/close app, play YouTube, play music, media keys)."""
+    if ctx.user.emergency_stop:
+        raise HTTPException(
+            status_code=status.HTTP_423_LOCKED,
+            detail={"code": "EMERGENCY_STOP_ACTIVE", "message": "PC actions blocked by emergency stop."},
+        )
+
+    if payload.action == "launch_app":
+        res = launch_application(payload.target)
+    elif payload.action == "close_app":
+        res = close_application(payload.target)
+    elif payload.action == "play_youtube":
+        res = play_youtube(payload.target)
+    elif payload.action == "play_music":
+        res = play_music(payload.target)
+    else:
+        res = send_media_key(payload.target or "play_pause")
+
+    await record_audit_event(
+        db,
+        action=f"pc.action.{payload.action}",
+        outcome="success" if res.get("ok") else "failure",
+        user_id=ctx.user.id,
+        device_id=ctx.device.id,
+        agent_slug="pc_control",
+        resource=payload.target,
+    )
+    return res
