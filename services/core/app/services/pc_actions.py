@@ -326,24 +326,41 @@ def try_execute_pc_intent(user_text: str) -> dict[str, Any] | None:
         return {"ok": True, "action": "open_url", "message": f"Membuka {url_match.group(1)}."}
 
     # Close application (flexible conversational match)
-    close_match = re.search(
-        r"\b(?:tutup|close|matikan|keluar(?:\s+dari)?)\s+(?:aplikasi\s+|app\s+|program\s+)?([a-z0-9 ._-]+)",
-        lowered,
-    )
-    if close_match:
-        app = re.sub(r"\b(dong|ya|sekarang|di pc|di komputer)\b", "", close_match.group(1)).strip()
-        if app and app not in {"pc", "komputer", "laptop"}:
-            return close_application(app)
+    if any(v in lowered for v in ("tutup", "close", "matikan", "keluar")):
+        for app_key in sorted(CLOSE_PROCESS_MAP.keys(), key=len, reverse=True):
+            if app_key in lowered:
+                return close_application(app_key)
+        close_match = re.search(
+            r"\b(?:tutup|close|matikan|keluar(?:\s+dari)?)\s+(?:aplikasi\s+|app\s+|program\s+)?([a-z0-9 ._-]+)",
+            lowered,
+        )
+        if close_match:
+            app = re.sub(
+                r"\b(dong|ya|sekarang|di\s+pc|di\s+komputer|di\s+laptop|gw|gue|saya|aku|ini|itu)\b",
+                "",
+                close_match.group(1),
+            ).strip()
+            if app and app not in {"pc", "komputer", "laptop"}:
+                return close_application(app)
 
     # Open / launch application (flexible conversational match)
-    open_match = re.search(
-        r"\b(?:buka|bukain|bukakan|open|jalankan|launch|nyalakan)\s+(?:aplikasi\s+|app\s+|program\s+)?([a-z0-9 ._-]+)",
-        lowered,
-    )
-    if open_match:
-        app = re.sub(r"\b(dong|ya|sekarang|di pc|di komputer)\b", "", open_match.group(1)).strip()
-        if app and app not in {"pc", "komputer", "laptop"}:
-            return launch_application(app)
+    if any(v in lowered for v in ("buka", "bukain", "bukakan", "open", "jalankan", "launch", "nyalakan", "nyalain")):
+        all_known = list(BUILTIN_APPS.keys()) + list(discover_installed_apps().keys())
+        for app_key in sorted(set(all_known), key=len, reverse=True):
+            if len(app_key) >= 3 and re.search(rf"\b{re.escape(app_key)}\b", lowered):
+                return launch_application(app_key)
+        open_match = re.search(
+            r"\b(?:buka|bukain|bukakan|open|jalankan|launch|nyalakan|nyalain)\s+(?:aplikasi\s+|app\s+|program\s+)?([a-z0-9 ._-]+)",
+            lowered,
+        )
+        if open_match:
+            app = re.sub(
+                r"\b(dong|ya|sekarang|di\s+pc|di\s+komputer|di\s+laptop|gw|gue|saya|aku|ini|itu)\b",
+                "",
+                open_match.group(1),
+            ).strip()
+            if app and app not in {"pc", "komputer", "laptop"}:
+                return launch_application(app)
 
     return None
 

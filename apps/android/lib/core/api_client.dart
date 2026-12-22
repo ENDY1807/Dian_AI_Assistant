@@ -336,7 +336,7 @@ class DianApiClient {
     final cmdId = rows.first['id'] as String;
 
     for (var i = 0; i < 60; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
       final poll = await http
           .get(
             Uri.parse('$supabaseUrl/rest/v1/pc_commands?id=eq.$cmdId&limit=1'),
