@@ -25,59 +25,44 @@ jobs:
       - run: pip install -r requirements.txt
       - run: pytest -v
 
-  build-pc-agent:
+  build-windows:
+    needs: test-core
     runs-on: windows-latest
     permissions:
       contents: write
-    defaults:
-      run:
-        working-directory: services/pc-agent
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: services/pc-agent
-      - run: cargo test
-      - run: cargo build --release
-      - name: Upload PC Agent to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest-builds
-          name: DIAN AI Latest Builds
-          prerelease: true
-          files: services/pc-agent/target/release/dian-pc-agent.exe
 
-  build-desktop:
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri
 
-      - name: Install Frontend Dependencies & Build
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Test & Build Windows PC Agent
+        working-directory: services/pc-agent
+        run: |
+          cargo test
+          cargo build --release
+
+      - name: Install & Build Desktop Frontend
         working-directory: apps/desktop
         run: |
           npm ci
           npm run build
 
-      - name: Build Tauri Windows Installer
+      - name: Build Tauri Windows Desktop App
         working-directory: apps/desktop/src-tauri
         run: cargo build --release
 
-      - name: Upload Desktop to GitHub Release
+      - name: Upload Windows Binaries to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-builds
           name: DIAN AI Latest Builds
           prerelease: true
-          files: apps/desktop/src-tauri/target/release/dian-desktop.exe
+          files: |
+            services/pc-agent/target/release/dian-pc-agent.exe
+            apps/desktop/src-tauri/target/release/dian-desktop.exe
