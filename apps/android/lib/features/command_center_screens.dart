@@ -1,49 +1,61 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_tts/flutter_tts.dart';
-import 'package:speech_to_text/speech_to_text.dart';
 import '../core/api_client.dart';
 
 class CommandCenterMoreScreen extends StatefulWidget {
   const CommandCenterMoreScreen({
     super.key,
     required this.apiClient,
-    this.initialSection = 'agents',
+    required this.section,
   });
 
   final DianApiClient apiClient;
-  final String initialSection;
+  final String section;
 
   @override
   State<CommandCenterMoreScreen> createState() => _CommandCenterMoreScreenState();
 }
 
 class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
-  late String _section;
   List<dynamic> _items = [];
-  Map<String, dynamic>? _voiceState;
+  List<dynamic> _customModels = [];
   Map<String, dynamic>? _usage;
   bool _loading = true;
   String? _error;
-  final TextEditingController _inputCtrl = TextEditingController();
-  final SpeechToText _stt = SpeechToText();
-  final FlutterTts _tts = FlutterTts();
-  bool _voiceListening = false;
-  String _voiceResult = '';
+
+  final TextEditingController _taskCtrl = TextEditingController();
+  final TextEditingController _devNameCtrl = TextEditingController();
+  String _devType = 'pc_agent';
+  String _devPlatform = 'windows_11';
+
+  final TextEditingController _modelNameCtrl = TextEditingController();
+  final TextEditingController _modelUrlCtrl = TextEditingController(text: 'https://api.openai.com/v1');
+  final TextEditingController _modelKeyCtrl = TextEditingController();
+  final TextEditingController _modelIdCtrl = TextEditingController();
+  String _assignedAgent = 'personal_assistant';
 
   @override
   void initState() {
     super.initState();
-    _section = widget.initialSection;
     _load();
   }
 
   @override
   void didUpdateWidget(covariant CommandCenterMoreScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialSection != widget.initialSection) {
-      setState(() => _section = widget.initialSection);
+    if (oldWidget.section != widget.section) {
       _load();
     }
+  }
+
+  @override
+  void dispose() {
+    _taskCtrl.dispose();
+    _devNameCtrl.dispose();
+    _modelNameCtrl.dispose();
+    _modelUrlCtrl.dispose();
+    _modelKeyCtrl.dispose();
+    _modelIdCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -53,24 +65,19 @@ class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
     });
     try {
       List<dynamic> items = [];
-      Map<String, dynamic>? voice;
+      List<dynamic> customModels = [];
       Map<String, dynamic>? usage;
 
-      switch (_section) {
+      switch (widget.section) {
         case 'agents':
           items = await widget.apiClient.fetchAgents();
           break;
         case 'tasks':
           items = await widget.apiClient.fetchTasks();
           break;
-        case 'notifications':
-          items = await widget.apiClient.fetchNotifications();
-          break;
-        case 'voice':
-          voice = await widget.apiClient.fetchVoiceState();
-          break;
         case 'models':
           items = await widget.apiClient.fetchModelProviders();
+          customModels = await widget.apiClient.fetchCustomModels();
           usage = await widget.apiClient.fetchModelUsage();
           break;
         case 'devices':
@@ -87,7 +94,7 @@ class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
       if (!mounted) return;
       setState(() {
         _items = items;
-        _voiceState = voice;
+        _customModels = customModels;
         _usage = usage;
         _loading = false;
       });
@@ -100,51 +107,271 @@ class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
     }
   }
 
+  Future<void> _editAgentPermissions(Map<String, dynamic> agent) async {
+    final current = List<String>.from((agent['allowed_scopes'] as List?) ?? []);
+    final scopeCtrl = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('${agent['name']} Permissions'),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: current
+                      .map((s) => InputChip(
+                            label: Text(s, style: const TextStyle(fontSize: 12)),
+                            onDeleted: () => setDialogState(() => current.remove(s)),
+                          ))
+                      .toList(),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: scopeCtrl,
+                        decoration: const InputDecoration(
+                          hintText: 'Add scope (e.g. pc:app_launch)',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () {
+                        final val = scopeCtrl.text.trim();
+                        if (val.isNotEmpty && !current.contains(val)) {
+                          setDialogState(() => current.add(val));
+                          scopeCtrl.clear();
+                        }
+                      },
+                      child: const Text('Add'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                await widget.apiClient.updateAgent(agent['slug'].toString(), allowedScopes: current);
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _load();
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final sections = <String, String>{
-      'agents': 'Agents',
-      'tasks': 'Tasks',
-      'notifications': 'Notifications',
-      'voice': 'Voice',
-      'models': 'AI Models',
-      'devices': 'Devices',
-      'logs': 'Audit Logs',
-      'research': 'Research',
-    };
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) return Center(child: Text(_error!));
+
+    if (widget.section == 'devices') {
+      return RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.all(14),
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Connect PC or Smart Home Device', style: TextStyle(fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _devNameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Device Name',
+                        hintText: 'My Workstation / Living Room Hub',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _devType,
+                            decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                            items: const [
+                              DropdownMenuItem(value: 'pc_agent', child: Text('PC Agent')),
+                              DropdownMenuItem(value: 'smart_hub', child: Text('Smart Home')),
+                              DropdownMenuItem(value: 'desktop', child: Text('Desktop')),
+                              DropdownMenuItem(value: 'android', child: Text('Android')),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) {
+                                setState(() {
+                                  _devType = v;
+                                  _devPlatform = v == 'smart_hub' ? 'home_assistant' : 'windows_11';
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () async {
+                            if (_devNameCtrl.text.trim().isEmpty) return;
+                            await widget.apiClient.registerDevice(_devNameCtrl.text.trim(), _devType, _devPlatform);
+                            _devNameCtrl.clear();
+                            await _load();
+                          },
+                          child: const Text('Add Device'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            ..._items.map((d) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Card(
+                    child: ListTile(
+                      title: Text(d['name'] ?? ''),
+                      subtitle: Text('${d['device_type']} • ${d['platform']} • ${d['status']}'),
+                    ),
+                  ),
+                )),
+          ],
+        ),
+      );
+    }
+
+    if (widget.section == 'models') {
+      final sum = _usage?['summary'] as Map<String, dynamic>? ?? {};
+      return RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.all(14),
+          children: [
+            Card(
+              child: ListTile(
+                title: Text('Total Requests: ${sum['total_requests'] ?? 0}'),
+                subtitle: Text('Tokens: ${(sum['total_prompt_tokens'] ?? 0) + (sum['total_completion_tokens'] ?? 0)}'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Add AI Agent Model (Custom API)', style: TextStyle(fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _modelNameCtrl,
+                      decoration: const InputDecoration(labelText: 'Display Name', isDense: true, border: OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _modelUrlCtrl,
+                      decoration: const InputDecoration(labelText: 'API Base URL', isDense: true, border: OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _modelKeyCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(labelText: 'API Key', isDense: true, border: OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _modelIdCtrl,
+                      decoration: const InputDecoration(labelText: 'Model ID (e.g. gpt-4o-mini, deepseek-chat)', isDense: true, border: OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      initialValue: _assignedAgent,
+                      decoration: const InputDecoration(labelText: 'Assign to Agent', isDense: true, border: OutlineInputBorder()),
+                      items: const [
+                        DropdownMenuItem(value: 'personal_assistant', child: Text('Personal Assistant Agent')),
+                        DropdownMenuItem(value: 'pc_control', child: Text('PC Control Agent')),
+                        DropdownMenuItem(value: 'research', child: Text('Research Agent')),
+                        DropdownMenuItem(value: 'smart_home', child: Text('Smart Home Agent')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _assignedAgent = v);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton(
+                      onPressed: () async {
+                        if (_modelNameCtrl.text.trim().isEmpty || _modelIdCtrl.text.trim().isEmpty) return;
+                        await widget.apiClient.addCustomModel(
+                          name: _modelNameCtrl.text.trim(),
+                          baseUrl: _modelUrlCtrl.text.trim(),
+                          apiKey: _modelKeyCtrl.text.trim(),
+                          modelId: _modelIdCtrl.text.trim(),
+                          assignedAgent: _assignedAgent,
+                        );
+                        _modelNameCtrl.clear();
+                        _modelKeyCtrl.clear();
+                        _modelIdCtrl.clear();
+                        await _load();
+                      },
+                      child: const Text('Add AI Model'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            ..._items.map((p) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Card(
+                    child: ListTile(
+                      title: Text('${p['provider']} (${p['status']})'),
+                      subtitle: Text('Default: ${p['default_model']}'),
+                    ),
+                  ),
+                )),
+            ..._customModels.map((c) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Card(
+                    child: ListTile(
+                      title: Text('${c['name']} (${c['model_id']})'),
+                      subtitle: Text('Agent: ${c['assigned_agent']} • ${c['base_url']}'),
+                    ),
+                  ),
+                )),
+          ],
+        ),
+      );
+    }
 
     return Column(
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            children: sections.entries.map((entry) {
-              final selected = _section == entry.key;
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: Text(entry.value),
-                  selected: selected,
-                  onSelected: (_) {
-                    setState(() => _section = entry.key);
-                    _load();
-                  },
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        if (_section == 'tasks')
+        if (widget.section == 'tasks')
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
             child: Row(
               children: [
                 Expanded(
                   child: TextField(
-                    controller: _inputCtrl,
+                    controller: _taskCtrl,
                     decoration: const InputDecoration(
-                      hintText: 'New task title...',
+                      hintText: 'New task title',
                       isDense: true,
                       border: OutlineInputBorder(),
                     ),
@@ -153,9 +380,9 @@ class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
                 const SizedBox(width: 8),
                 FilledButton(
                   onPressed: () async {
-                    if (_inputCtrl.text.trim().isEmpty) return;
-                    await widget.apiClient.createTask(_inputCtrl.text.trim());
-                    _inputCtrl.clear();
+                    if (_taskCtrl.text.trim().isEmpty) return;
+                    await widget.apiClient.createTask(_taskCtrl.text.trim());
+                    _taskCtrl.clear();
                     await _load();
                   },
                   child: const Text('Add'),
@@ -163,136 +390,48 @@ class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
               ],
             ),
           ),
-        if (_section == 'notifications')
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: () async {
-                  await widget.apiClient.triggerTestCall();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Incoming AI call triggered! Check Status tab.')),
-                    );
-                  }
-                  await _load();
-                },
-                icon: const Icon(Icons.phone_in_talk),
-                label: const Text('Test In-App AI Call'),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: ListView.builder(
+              padding: const EdgeInsets.all(12),
+              itemCount: _items.length,
+              itemBuilder: (context, idx) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(child: _buildItemTile(_items[idx])),
               ),
             ),
           ),
-        Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _error != null
-                  ? Center(child: Text(_error!))
-                  : _section == 'voice'
-                      ? ListView(
-                          padding: const EdgeInsets.all(16),
-                          children: [
-                            Card(
-                              child: ListTile(
-                                title: Text('Voice State: ${_voiceState?['state'] ?? 'idle'}'),
-                                subtitle: Text(
-                                    'Wake Word: ${_voiceState?['profile']?['wake_word'] ?? 'Hey DIAN'}'),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            FilledButton.icon(
-                              onPressed: () async {
-                                if (_voiceListening) {
-                                  await _stt.stop();
-                                  if (mounted) setState(() => _voiceListening = false);
-                                  return;
-                                }
-                                final ok = await _stt.initialize();
-                                if (!ok) return;
-                                setState(() => _voiceListening = true);
-                                await _stt.listen(
-                                  localeId: 'id_ID',
-                                  onResult: (r) async {
-                                    if (!mounted) return;
-                                    setState(() => _voiceResult = r.recognizedWords);
-                                    if (r.finalResult && r.recognizedWords.trim().isNotEmpty) {
-                                      setState(() => _voiceListening = false);
-                                      final reply = await widget.apiClient.sendChatMessage(
-                                        'voice-cmd',
-                                        r.recognizedWords.trim(),
-                                      );
-                                      final txt = reply['content']?.toString() ?? 'Siap.';
-                                      if (mounted) setState(() => _voiceResult = txt);
-                                      await _tts.setLanguage('id-ID');
-                                      await _tts.speak(txt);
-                                    }
-                                  },
-                                );
-                              },
-                              icon: Icon(_voiceListening ? Icons.mic : Icons.mic_none),
-                              label: Text(_voiceListening ? 'Listening... Tap to stop' : 'Speak Voice Command'),
-                            ),
-                            if (_voiceResult.isNotEmpty) ...[
-                              const SizedBox(height: 12),
-                              Card(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(14),
-                                  child: Text(_voiceResult),
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 12),
-                            Wrap(
-                              spacing: 8,
-                              children: ['idle', 'listening', 'processing', 'speaking'].map((s) {
-                                return FilledButton.tonal(
-                                  onPressed: () async {
-                                    await widget.apiClient.setVoiceState(s);
-                                    await _load();
-                                  },
-                                  child: Text(s),
-                                );
-                              }).toList(),
-                            ),
-                          ],
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.all(12),
-                          itemCount: _items.length + (_section == 'models' && _usage != null ? 1 : 0),
-                          itemBuilder: (context, idx) {
-                            if (_section == 'models' && _usage != null && idx == 0) {
-                              final sum = _usage!['summary'] as Map<String, dynamic>? ?? {};
-                              return Card(
-                                child: ListTile(
-                                  title: Text('Requests: ${sum['total_requests'] ?? 0}'),
-                                  subtitle: Text(
-                                      'Prompt: ${sum['total_prompt_tokens'] ?? 0} • Completion: ${sum['total_completion_tokens'] ?? 0}'),
-                                ),
-                              );
-                            }
-                            final item = _items[_section == 'models' && _usage != null ? idx - 1 : idx];
-                            return Card(
-                              child: _buildItemTile(item),
-                            );
-                          },
-                        ),
         ),
       ],
     );
   }
 
   Widget _buildItemTile(dynamic item) {
-    switch (_section) {
+    switch (widget.section) {
       case 'agents':
         final enabled = item['is_enabled'] == true;
-        return SwitchListTile(
+        final scopes = (item['allowed_scopes'] as List?)?.join(', ') ?? '';
+        return ListTile(
           title: Text(item['name'] ?? ''),
-          subtitle: Text('Risk: ${item['risk_tier']}'),
-          value: enabled,
-          onChanged: (_) async {
-            await widget.apiClient.toggleAgent(item['slug'], enabled);
-            await _load();
-          },
+          subtitle: Text('Risk: ${item['risk_tier']} • Scopes: $scopes'),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                tooltip: 'Edit Permissions',
+                onPressed: () => _editAgentPermissions(Map<String, dynamic>.from(item as Map)),
+              ),
+              Switch(
+                value: enabled,
+                onChanged: (_) async {
+                  await widget.apiClient.toggleAgent(item['slug'], enabled);
+                  await _load();
+                },
+              ),
+            ],
+          ),
         );
       case 'tasks':
         final done = item['status'] == 'completed';
@@ -300,7 +439,7 @@ class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
           title: Text(item['title'] ?? ''),
           subtitle: Text('Status: ${item['status']} • Priority: ${item['priority']}'),
           trailing: done
-              ? const Icon(Icons.check_circle, color: Colors.greenAccent)
+              ? const Icon(Icons.check_circle, color: Color(0xFF34D399))
               : IconButton(
                   icon: const Icon(Icons.check),
                   onPressed: () async {
@@ -308,30 +447,6 @@ class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
                     await _load();
                   },
                 ),
-        );
-      case 'notifications':
-        return ListTile(
-          title: Text(item['title'] ?? ''),
-          subtitle: Text(item['body'] ?? ''),
-          trailing: item['acknowledged_at'] != null
-              ? const Text('Acked')
-              : TextButton(
-                  onPressed: () async {
-                    await widget.apiClient.ackNotification(item['id']);
-                    await _load();
-                  },
-                  child: const Text('Ack'),
-                ),
-        );
-      case 'models':
-        return ListTile(
-          title: Text('${item['provider']} (${item['status']})'),
-          subtitle: Text('Model: ${item['default_model']}'),
-        );
-      case 'devices':
-        return ListTile(
-          title: Text(item['name'] ?? ''),
-          subtitle: Text('${item['device_type']} • ${item['platform']} • ${item['status']}'),
         );
       case 'logs':
         return ListTile(

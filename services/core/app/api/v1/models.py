@@ -1,15 +1,94 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, get_auth_context
 from app.core.config import get_settings
-from app.db.models import ModelUsageLog
+from app.db.models import CustomModelConfig, ModelUsageLog
 from app.db.session import get_db
 from app.services.models.adapter import ModelProviderError
 from app.services.models.router import ModelRouter
 
 router = APIRouter(prefix="/models", tags=["Models"])
+
+
+class CustomModelCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    base_url: str = Field(min_length=4, max_length=512)
+    api_key: str = Field(min_length=4, max_length=512)
+    model_id: str = Field(min_length=1, max_length=128)
+    assigned_agent: str = Field(default="personal_assistant", max_length=64)
+
+
+@router.get("/custom")
+async def list_custom_models(
+    ctx: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict[str, object]]:
+    rows = (
+        await db.scalars(
+            select(CustomModelConfig)
+            .where(CustomModelConfig.user_id == ctx.user.id)
+            .order_by(CustomModelConfig.created_at.desc())
+        )
+    ).all()
+    return [
+        {
+            "id": r.id,
+            "name": r.name,
+            "base_url": r.base_url,
+            "model_id": r.model_id,
+            "assigned_agent": r.assigned_agent,
+            "is_active": r.is_active,
+        }
+        for r in rows
+    ]
+
+
+@router.post("/custom", status_code=status.HTTP_201_CREATED)
+async def add_custom_model(
+    payload: CustomModelCreateRequest,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, object]:
+    """Register a custom AI API model and assign it to a specialized AI Agent."""
+    item = CustomModelConfig(
+        user_id=ctx.user.id,
+        name=payload.name,
+        base_url=payload.base_url.rstrip("/"),
+        api_key=payload.api_key,
+        model_id=payload.model_id,
+        assigned_agent=payload.assigned_agent,
+    )
+    db.add(item)
+    await db.commit()
+    await db.refresh(item)
+    return {
+        "id": item.id,
+        "name": item.name,
+        "base_url": item.base_url,
+        "model_id": item.model_id,
+        "assigned_agent": item.assigned_agent,
+        "is_active": item.is_active,
+    }
+
+
+@router.delete("/custom/{model_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_custom_model(
+    model_id: str,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    item = await db.scalar(
+        select(CustomModelConfig).where(
+            CustomModelConfig.id == model_id, CustomModelConfig.user_id == ctx.user.id
+        )
+    )
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Custom model not found.")
+    await db.delete(item)
+    await db.commit()
 
 
 @router.get("/providers")

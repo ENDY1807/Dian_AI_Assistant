@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +28,12 @@ async def list_agents(
     return [AgentOut.model_validate(a) for a in result.all()]
 
 
+class AgentUpdateRequest(BaseModel):
+    is_enabled: bool | None = None
+    allowed_scopes: list[str] | None = None
+    requires_approval_scopes: list[str] | None = None
+
+
 @router.patch("/{slug}", response_model=AgentOut)
 async def update_agent(
     slug: str,
@@ -35,7 +42,7 @@ async def update_agent(
     ctx: AuthContext = Depends(require_roles("owner", "admin")),
     db: AsyncSession = Depends(get_db),
 ) -> AgentOut:
-    """Enable or disable a specialized agent."""
+    """Enable/disable an agent or update its permission scopes."""
     agent = await db.scalar(select(Agent).where(Agent.slug == slug))
     if agent is None:
         raise HTTPException(
@@ -43,7 +50,12 @@ async def update_agent(
             detail={"code": "AGENT_NOT_FOUND", "message": f"Agent '{slug}' not found."},
         )
 
-    agent.is_enabled = payload.is_enabled
+    if payload.is_enabled is not None:
+        agent.is_enabled = payload.is_enabled
+    if payload.allowed_scopes is not None:
+        agent.allowed_scopes = payload.allowed_scopes
+    if payload.requires_approval_scopes is not None:
+        agent.requires_approval_scopes = payload.requires_approval_scopes
     await db.commit()
     await db.refresh(agent)
 

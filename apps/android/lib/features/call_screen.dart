@@ -3,16 +3,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import '../core/api_client.dart';
+import '../widgets/dian_hud_ring.dart';
 
 class CallScreen extends StatefulWidget {
   const CallScreen({
     super.key,
     required this.apiClient,
     this.initialMessage,
+    this.embedded = false,
   });
 
   final DianApiClient apiClient;
   final String? initialMessage;
+  final bool embedded;
 
   @override
   State<CallScreen> createState() => _CallScreenState();
@@ -53,7 +56,7 @@ class _CallScreenState extends State<CallScreen> {
 
   Future<void> _initVoiceCall() async {
     await _tts.setLanguage('id-ID');
-    await _tts.setSpeechRate(0.5);
+    await _tts.setSpeechRate(0.55);
     _tts.setCompletionHandler(() {
       if (!mounted) return;
       setState(() => _speaking = false);
@@ -78,25 +81,65 @@ class _CallScreenState extends State<CallScreen> {
     await _speakText(_lastReply);
   }
 
+  /// Interrupt AI speech immediately (barge-in) and start listening to the user.
+  Future<void> _interruptAndListen() async {
+    if (_speaking) {
+      await _tts.stop();
+      if (mounted) setState(() => _speaking = false);
+    }
+    if (!_muted && _sttReady && !_processing) {
+      await _startListening();
+    }
+  }
+
   Future<void> _speakText(String text) async {
     if (!mounted) return;
     setState(() {
       _speaking = true;
       _statusText = 'Dian AI speaking...';
     });
+    // Start listening in parallel on devices that support duplex audio so user can barge in
+    if (_sttReady && !_muted) {
+      _stt.listen(
+        listenOptions: SpeechListenOptions(
+          localeId: 'id_ID',
+          listenFor: const Duration(seconds: 8),
+          pauseFor: const Duration(milliseconds: 900),
+        ),
+        onResult: (result) {
+          if (!mounted) return;
+          if (result.recognizedWords.trim().isNotEmpty) {
+            if (_speaking) {
+              _tts.stop();
+              setState(() => _speaking = false);
+            }
+            setState(() => _liveTranscript = result.recognizedWords);
+            if (result.finalResult) {
+              _sendVoiceTurn(result.recognizedWords.trim());
+            }
+          }
+        },
+      );
+    }
     await _tts.speak(text);
   }
 
   Future<void> _startListening() async {
-    if (!_sttReady || _muted || _processing || _speaking) return;
+    if (!_sttReady || _muted || _processing) return;
+    if (_speaking) {
+      await _tts.stop();
+      setState(() => _speaking = false);
+    }
     setState(() {
       _liveTranscript = '';
       _statusText = 'Listening...';
     });
     await _stt.listen(
-      localeId: 'id_ID',
-      listenFor: const Duration(seconds: 15),
-      pauseFor: const Duration(seconds: 2),
+      listenOptions: SpeechListenOptions(
+        localeId: 'id_ID',
+        listenFor: const Duration(seconds: 8),
+        pauseFor: const Duration(milliseconds: 900),
+      ),
       onResult: (result) {
         if (!mounted) return;
         setState(() => _liveTranscript = result.recognizedWords);
@@ -112,7 +155,7 @@ class _CallScreenState extends State<CallScreen> {
     if (!mounted) return;
     setState(() {
       _processing = true;
-      _statusText = 'Thinking...';
+      _statusText = 'Responding...';
     });
     try {
       final reply = await widget.apiClient.sendChatMessage('voice-call', text);
@@ -142,110 +185,102 @@ class _CallScreenState extends State<CallScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0E0F12),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                children: [
-                  const Text(
-                    'Dian AI',
-                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.w500),
-                  ),
-                  const SizedBox(height: 6),
+    final content = SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Column(
+              children: [
+                Text(
+                  '${_formatDuration(_elapsedSeconds)}  •  $_statusText',
+                  style: const TextStyle(fontSize: 13, color: Color(0xFFA1A1AA)),
+                ),
+              ],
+            ),
+            Column(
+              children: [
+                DianHudRing(
+                  isSpeaking: _speaking,
+                  isListening: !_speaking && !_muted && !_processing,
+                  onTap: _interruptAndListen,
+                ),
+                const SizedBox(height: 20),
+                if (_liveTranscript.isNotEmpty)
                   Text(
-                    '${_formatDuration(_elapsedSeconds)}  •  $_statusText',
+                    '"$_liveTranscript"',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 14, color: Color(0xFFEDEDEF)),
+                  ),
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF15171C),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                  ),
+                  child: Text(
+                    _lastReply,
+                    textAlign: TextAlign.center,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 13, color: Color(0xFFA1A1AA)),
                   ),
-                ],
-              ),
-              Column(
-                children: [
-                  Container(
-                    width: 112,
-                    height: 112,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF15171C),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: _speaking
-                            ? const Color(0xFF38BDF8)
-                            : Colors.white.withValues(alpha: 0.12),
-                        width: 2,
-                      ),
-                    ),
-                    child: Icon(
-                      _speaking ? Icons.graphic_eq : Icons.mic_none,
-                      size: 44,
-                      color: _speaking ? const Color(0xFF38BDF8) : const Color(0xFFEDEDEF),
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  if (_liveTranscript.isNotEmpty)
-                    Text(
-                      '"$_liveTranscript"',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 15, color: Color(0xFFEDEDEF)),
-                    ),
-                  const SizedBox(height: 12),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF15171C),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                    ),
-                    child: Text(
-                      _lastReply,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 14, color: Color(0xFFA1A1AA)),
-                    ),
-                  ),
-                ],
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _CallControlButton(
-                    icon: _muted ? Icons.mic_off : Icons.mic,
-                    label: _muted ? 'Unmute' : 'Mute',
-                    active: _muted,
-                    onTap: () {
-                      setState(() => _muted = !_muted);
-                      if (_muted) {
-                        _stt.stop();
-                      } else {
-                        _startListening();
-                      }
-                    },
-                  ),
+                ),
+              ],
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                _CallControlButton(
+                  icon: _muted ? Icons.mic_off : Icons.mic,
+                  label: _muted ? 'Unmute' : 'Mute',
+                  active: _muted,
+                  onTap: () {
+                    setState(() => _muted = !_muted);
+                    if (_muted) {
+                      _stt.stop();
+                    } else {
+                      _interruptAndListen();
+                    }
+                  },
+                ),
+                if (!widget.embedded)
                   _CallControlButton(
                     icon: Icons.call_end,
                     label: 'End',
                     danger: true,
                     onTap: () => Navigator.pop(context),
-                  ),
+                  )
+                else
                   _CallControlButton(
-                    icon: _speakerOn ? Icons.volume_up : Icons.hearing,
-                    label: 'Speaker',
-                    active: _speakerOn,
-                    onTap: () async {
-                      setState(() => _speakerOn = !_speakerOn);
-                      await _tts.setVolume(_speakerOn ? 1.0 : 0.4);
-                    },
+                    icon: Icons.stop_circle_outlined,
+                    label: 'Interrupt',
+                    onTap: _interruptAndListen,
                   ),
-                ],
-              ),
-            ],
-          ),
+                _CallControlButton(
+                  icon: _speakerOn ? Icons.volume_up : Icons.hearing,
+                  label: 'Speaker',
+                  active: _speakerOn,
+                  onTap: () async {
+                    setState(() => _speakerOn = !_speakerOn);
+                    await _tts.setVolume(_speakerOn ? 1.0 : 0.4);
+                  },
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
+
+    if (widget.embedded) {
+      return Container(color: const Color(0xFF0E0F12), child: content);
+    }
+    return Scaffold(backgroundColor: const Color(0xFF0E0F12), body: content);
   }
 }
 
@@ -275,8 +310,8 @@ class _CallControlButton extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(999),
           child: Container(
-            width: 60,
-            height: 60,
+            width: 58,
+            height: 58,
             decoration: BoxDecoration(
               color: bg,
               shape: BoxShape.circle,
@@ -284,7 +319,7 @@ class _CallControlButton extends StatelessWidget {
                 color: danger ? Colors.transparent : Colors.white.withValues(alpha: 0.12),
               ),
             ),
-            child: Icon(icon, color: Colors.white, size: 24),
+            child: Icon(icon, color: Colors.white, size: 22),
           ),
         ),
         const SizedBox(height: 8),

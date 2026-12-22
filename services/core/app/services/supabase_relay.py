@@ -13,15 +13,16 @@ from app.api.deps import _get_or_create_local_owner
 from app.api.v1.chat import DIAN_SYSTEM_PROMPT, SELF_UPGRADE_TRIGGERS
 from app.api.v1.pc_control import get_primary_mac_address, send_magic_packet
 from app.core.config import get_settings
+from app.core.security import hash_sha256
 from app.db.base import utc_now
 from app.db.models import (
     Agent,
     AuditLog,
     CallLog,
+    CustomModelConfig,
     Device,
     MemoryItem,
     ModelUsageLog,
-    Notification,
     ResearchReport,
     SmartHomeDevice,
     TaskItem,
@@ -29,12 +30,18 @@ from app.db.models import (
 from app.db.session import AsyncSessionLocal
 from app.services.memory import create_memory_item, retrieve_relevant_memories
 from app.services.models.adapter import ChatMessage
+from app.services.models.cloud import OpenAICompatibleAdapter
 from app.services.models.router import ModelRouter
 from app.services.pc_actions import (
     close_application,
+    discover_installed_apps,
     launch_application,
+    list_open_windows,
+    mouse_click,
+    move_mouse_relative,
     play_music,
     play_youtube,
+    send_keyboard_input,
     send_media_key,
     try_execute_pc_intent,
 )
@@ -70,7 +77,10 @@ def collect_host_telemetry() -> dict[str, object]:
 
 
 async def collect_menu_snapshot() -> dict[str, object]:
-    """Collect Core DB state so mobile menus stay populated over Supabase Cloud Relay."""
+    """Collect Core DB + PC apps/windows state so mobile menus stay populated."""
+    apps = sorted(discover_installed_apps().keys())[:150]
+    open_windows = list_open_windows()
+
     async with AsyncSessionLocal() as db:
         user, _ = await _get_or_create_local_owner(db)
         agents = (await db.scalars(select(Agent).order_by(Agent.slug.asc()))).all()
@@ -79,19 +89,12 @@ async def collect_menu_snapshot() -> dict[str, object]:
                 select(TaskItem).where(TaskItem.user_id == user.id).order_by(TaskItem.created_at.desc()).limit(30)
             )
         ).all()
-        notifs = (
-            await db.scalars(
-                select(Notification).where(Notification.user_id == user.id).order_by(Notification.created_at.desc()).limit(30)
-            )
-        ).all()
         memories = (
             await db.scalars(
                 select(MemoryItem).where(MemoryItem.user_id == user.id).order_by(MemoryItem.created_at.desc()).limit(30)
             )
         ).all()
-        devices = (
-            await db.scalars(select(Device).where(Device.user_id == user.id))
-        ).all()
+        devices = (await db.scalars(select(Device).where(Device.user_id == user.id))).all()
         logs = (
             await db.scalars(
                 select(AuditLog).where(AuditLog.user_id == user.id).order_by(AuditLog.created_at.desc()).limit(25)
@@ -102,8 +105,11 @@ async def collect_menu_snapshot() -> dict[str, object]:
                 select(ResearchReport).where(ResearchReport.user_id == user.id).order_by(ResearchReport.created_at.desc()).limit(15)
             )
         ).all()
-        smart = (
-            await db.scalars(select(SmartHomeDevice).where(SmartHomeDevice.user_id == user.id))
+        smart = (await db.scalars(select(SmartHomeDevice).where(SmartHomeDevice.user_id == user.id))).all()
+        custom_models = (
+            await db.scalars(
+                select(CustomModelConfig).where(CustomModelConfig.user_id == user.id).order_by(CustomModelConfig.created_at.desc())
+            )
         ).all()
         usage_rows = (
             await db.scalars(
@@ -118,33 +124,26 @@ async def collect_menu_snapshot() -> dict[str, object]:
 
         return {
             "emergency_stop": user.emergency_stop,
+            "pc_apps": apps,
+            "open_windows": open_windows,
             "incoming_call": (
-                {
-                    "id": ringing_call.id,
-                    "status": ringing_call.status,
-                    "message": ringing_call.transcript_summary,
-                }
+                {"id": ringing_call.id, "status": ringing_call.status, "message": ringing_call.transcript_summary}
                 if ringing_call
                 else None
             ),
             "agents": [
-                {"id": a.id, "slug": a.slug, "name": a.name, "risk_tier": a.risk_tier, "is_enabled": a.is_enabled}
+                {
+                    "id": a.id,
+                    "slug": a.slug,
+                    "name": a.name,
+                    "risk_tier": a.risk_tier,
+                    "is_enabled": a.is_enabled,
+                    "allowed_scopes": a.allowed_scopes,
+                    "requires_approval_scopes": a.requires_approval_scopes,
+                }
                 for a in agents
             ],
-            "tasks": [
-                {"id": t.id, "title": t.title, "status": t.status, "priority": t.priority}
-                for t in tasks
-            ],
-            "notifications": [
-                {
-                    "id": n.id,
-                    "category": n.category,
-                    "title": n.title,
-                    "body": n.body,
-                    "acknowledged_at": n.acknowledged_at.isoformat() if n.acknowledged_at else None,
-                }
-                for n in notifs
-            ],
+            "tasks": [{"id": t.id, "title": t.title, "status": t.status, "priority": t.priority} for t in tasks],
             "memories": [
                 {"id": m.id, "layer": m.layer, "content": m.content, "importance_score": m.importance_score}
                 for m in memories
@@ -154,22 +153,14 @@ async def collect_menu_snapshot() -> dict[str, object]:
                 for d in devices
             ],
             "logs": [
-                {
-                    "id": l.id,
-                    "action": l.action,
-                    "outcome": l.outcome,
-                    "agent_slug": l.agent_slug,
-                    "created_at": l.created_at.isoformat(),
-                }
+                {"id": l.id, "action": l.action, "outcome": l.outcome, "agent_slug": l.agent_slug, "created_at": l.created_at.isoformat()}
                 for l in logs
             ],
-            "research": [
-                {"id": r.id, "query": r.query, "summary": r.summary}
-                for r in research
-            ],
-            "smart_home": [
-                {"id": s.id, "ha_entity_id": s.ha_entity_id, "friendly_name": s.friendly_name, "state": s.state}
-                for s in smart
+            "research": [{"id": r.id, "query": r.query, "summary": r.summary} for r in research],
+            "smart_home": [{"id": s.id, "ha_entity_id": s.ha_entity_id, "friendly_name": s.friendly_name, "state": s.state} for s in smart],
+            "custom_models": [
+                {"id": c.id, "name": c.name, "base_url": c.base_url, "model_id": c.model_id, "assigned_agent": c.assigned_agent}
+                for c in custom_models
             ],
             "usage": {
                 "summary": {
@@ -207,11 +198,34 @@ async def _handle_relayed_ai_chat(payload: dict) -> dict[str, str]:
             )
 
         memories = await retrieve_relevant_memories(db, user_id=user.id, query=user_text, limit=5)
-        sys_prompt = DIAN_SYSTEM_PROMPT
+        sys_prompt = DIAN_SYSTEM_PROMPT + " Answer concisely and fast for voice conversation."
         if memories:
             sys_prompt += "\n\nActive memory & directives:\n" + "\n".join(
                 f"- [{m.layer}] {m.content}" for m, _ in memories
             )
+
+        custom_model = await db.scalar(
+            select(CustomModelConfig)
+            .where(CustomModelConfig.user_id == user.id, CustomModelConfig.is_active.is_(True))
+            .order_by(CustomModelConfig.created_at.desc())
+        )
+        if custom_model is not None:
+            try:
+                adapter = OpenAICompatibleAdapter(
+                    base_url=custom_model.base_url,
+                    api_key=custom_model.api_key,
+                    default_model=custom_model.model_id,
+                )
+                resp = await adapter.chat(
+                    messages=[
+                        ChatMessage(role="system", content=sys_prompt),
+                        ChatMessage(role="user", content=user_text),
+                    ],
+                    model=custom_model.model_id,
+                )
+                return {"status": "executed", "reply": resp.content, "model": resp.model}
+            except Exception:
+                pass
 
         router_svc = ModelRouter()
         resp = await router_svc.chat_with_fallback(
@@ -223,6 +237,55 @@ async def _handle_relayed_ai_chat(payload: dict) -> dict[str, str]:
             ],
         )
         return {"status": "executed", "reply": resp.content, "model": resp.model}
+
+
+async def _handle_db_mutation(command_type: str, payload: dict) -> dict[str, object]:
+    async with AsyncSessionLocal() as db:
+        user, _ = await _get_or_create_local_owner(db)
+        if command_type == "add_memory":
+            item = await create_memory_item(
+                db,
+                user_id=user.id,
+                layer=payload.get("layer", "semantic"),
+                content=str(payload.get("content", "")),
+                importance_score=0.9,
+            )
+            return {"status": "executed", "id": item.id}
+        if command_type == "update_agent":
+            agent = await db.scalar(select(Agent).where(Agent.slug == payload.get("slug")))
+            if agent is None:
+                return {"status": "failed", "error": "Agent not found"}
+            if "is_enabled" in payload:
+                agent.is_enabled = bool(payload["is_enabled"])
+            if "allowed_scopes" in payload:
+                agent.allowed_scopes = list(payload["allowed_scopes"])
+            await db.commit()
+            return {"status": "executed"}
+        if command_type == "add_device":
+            dev = Device(
+                user_id=user.id,
+                name=str(payload.get("name", "Device")),
+                device_type=str(payload.get("device_type", "smart_hub")),
+                platform=str(payload.get("platform", "home_assistant")),
+                fingerprint_hash=hash_sha256(str(payload.get("name", "dev")) + utc_now().isoformat()),
+                status="online",
+            )
+            db.add(dev)
+            await db.commit()
+            return {"status": "executed", "id": dev.id}
+        if command_type == "add_custom_model":
+            cfg = CustomModelConfig(
+                user_id=user.id,
+                name=str(payload.get("name", "Custom AI")),
+                base_url=str(payload.get("base_url", "")).rstrip("/"),
+                api_key=str(payload.get("api_key", "")),
+                model_id=str(payload.get("model_id", "")),
+                assigned_agent=str(payload.get("assigned_agent", "personal_assistant")),
+            )
+            db.add(cfg)
+            await db.commit()
+            return {"status": "executed", "id": cfg.id}
+    return {"status": "failed", "error": f"Unknown db command: {command_type}"}
 
 
 def _execute_relayed_command(command_type: str, payload: dict) -> dict[str, object]:
@@ -263,6 +326,14 @@ def _execute_relayed_command(command_type: str, payload: dict) -> dict[str, obje
             return {"status": "executed", **play_music(target)}
         if act == "media_key":
             return {"status": "executed", **send_media_key(target or "play_pause")}
+        if act == "mouse_move":
+            return {"status": "executed", **move_mouse_relative(int(payload.get("dx", 0)), int(payload.get("dy", 0)))}
+        if act == "mouse_click":
+            return {"status": "executed", **mouse_click(target or "left")}
+        if act == "keyboard_type":
+            return {"status": "executed", **send_keyboard_input(text=target)}
+        if act == "keyboard_key":
+            return {"status": "executed", **send_keyboard_input(special_key=target)}
         if act == "handoff_to_pc":
             import webbrowser
             webbrowser.open("http://localhost:1420/")
@@ -272,7 +343,7 @@ def _execute_relayed_command(command_type: str, payload: dict) -> dict[str, obje
 
 
 async def supabase_relay_loop() -> None:
-    """Push real-time PC telemetry + menu snapshot and poll mobile commands every 1s."""
+    """Push real-time PC telemetry + menu snapshot and poll mobile commands every 0.5s."""
     settings = get_settings()
     if not settings.supabase_url or not settings.supabase_secret_key:
         logger.info("Supabase relay disabled (SUPABASE_URL or SUPABASE_SECRET_KEY not set).")
@@ -292,10 +363,10 @@ async def supabase_relay_loop() -> None:
     async with httpx.AsyncClient(timeout=8.0) as client:
         while True:
             try:
-                if tick % 5 == 0:
+                if tick % 8 == 0:
                     cached_snapshot = await collect_menu_snapshot()
 
-                if tick % 2 == 0:
+                if tick % 4 == 0:
                     telemetry = await asyncio.to_thread(collect_host_telemetry)
                     telemetry["emergency_stop"] = bool(cached_snapshot.get("emergency_stop", False))
                     telemetry["snapshot_json"] = cached_snapshot
@@ -316,6 +387,9 @@ async def supabase_relay_loop() -> None:
                         cpayload = cmd.get("payload") or {}
                         if ctype == "ai_chat":
                             res = await _handle_relayed_ai_chat(cpayload)
+                        elif ctype in {"add_memory", "update_agent", "add_device", "add_custom_model"}:
+                            res = await _handle_db_mutation(ctype, cpayload)
+                            cached_snapshot = await collect_menu_snapshot()
                         else:
                             res = await asyncio.to_thread(_execute_relayed_command, ctype, cpayload)
 
@@ -334,4 +408,4 @@ async def supabase_relay_loop() -> None:
                 logger.debug("Supabase relay tick skipped: %s", exc)
 
             tick += 1
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.5)

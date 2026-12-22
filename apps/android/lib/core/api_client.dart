@@ -226,11 +226,23 @@ class DianApiClient {
     }
   }
 
-  Future<void> runPcAction(String action, [String target = '']) async {
+  Future<void> runPcAction(String action, [String target = '', int dx = 0, int dy = 0]) async {
     try {
-      await _post('/pc/action', {'action': action, 'target': target});
+      await _post('/pc/action', {'action': action, 'target': target, 'dx': dx, 'dy': dy});
     } catch (_) {
-      await _queueSupabaseCommand('pc_action', {'action': action, 'target': target});
+      await _queueSupabaseCommand('pc_action', {'action': action, 'target': target, 'dx': dx, 'dy': dy});
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchPcAppsAndWindows() async {
+    try {
+      return Map<String, dynamic>.from(await _get('/pc/apps'));
+    } catch (_) {
+      final snap = await _getSnapshot();
+      return {
+        'apps': List<dynamic>.from(snap['pc_apps'] as List? ?? []),
+        'open_windows': List<dynamic>.from(snap['open_windows'] as List? ?? []),
+      };
     }
   }
 
@@ -323,8 +335,8 @@ class DianApiClient {
     final rows = jsonDecode(insertResp.body) as List<dynamic>;
     final cmdId = rows.first['id'] as String;
 
-    for (var i = 0; i < 30; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+    for (var i = 0; i < 60; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
       final poll = await http
           .get(
             Uri.parse('$supabaseUrl/rest/v1/pc_commands?id=eq.$cmdId&limit=1'),
@@ -395,8 +407,14 @@ class DianApiClient {
     }
   }
 
-  Future<void> createMemory(String layer, String content) async =>
-      await _post('/memory', {'layer': layer, 'content': content, 'importance_score': 0.8});
+  Future<void> createMemory(String layer, String content) async {
+    try {
+      await _post('/memory', {'layer': layer, 'content': content, 'importance_score': 0.9});
+    } catch (_) {
+      await _queueSupabaseCommand('add_memory', {'layer': layer, 'content': content});
+    }
+  }
+
   Future<void> deleteMemory(String id) async => await _delete('/memory/$id');
 
   Future<List<dynamic>> fetchAgents() async {
@@ -407,8 +425,68 @@ class DianApiClient {
     }
   }
 
+  Future<void> updateAgent(String slug, {bool? isEnabled, List<String>? allowedScopes}) async {
+    final body = <String, dynamic>{
+      if (isEnabled != null) 'is_enabled': isEnabled,
+      if (allowedScopes != null) 'allowed_scopes': allowedScopes,
+    };
+    try {
+      await _patch('/agents/$slug', body);
+    } catch (_) {
+      await _queueSupabaseCommand('update_agent', {'slug': slug, ...body});
+    }
+  }
+
   Future<void> toggleAgent(String slug, bool enabled) async =>
-      await _patch('/agents/$slug', {'is_enabled': !enabled});
+      await updateAgent(slug, isEnabled: !enabled);
+
+  Future<void> registerDevice(String name, String deviceType, String platform) async {
+    try {
+      await _post('/devices/register', {
+        'name': name,
+        'device_type': deviceType,
+        'platform': platform,
+        'fingerprint': '${deviceType}_${name}_${DateTime.now().millisecondsSinceEpoch}',
+      });
+    } catch (_) {
+      await _queueSupabaseCommand('add_device', {
+        'name': name,
+        'device_type': deviceType,
+        'platform': platform,
+      });
+    }
+  }
+
+  Future<List<dynamic>> fetchCustomModels() async {
+    try {
+      return List<dynamic>.from(await _get('/models/custom'));
+    } catch (_) {
+      return List<dynamic>.from((await _getSnapshot())['custom_models'] as List? ?? []);
+    }
+  }
+
+  Future<void> addCustomModel({
+    required String name,
+    required String baseUrl,
+    required String apiKey,
+    required String modelId,
+    required String assignedAgent,
+  }) async {
+    final body = {
+      'name': name,
+      'base_url': baseUrl,
+      'api_key': apiKey,
+      'model_id': modelId,
+      'assigned_agent': assignedAgent,
+    };
+    try {
+      await _post('/models/custom', body);
+    } catch (_) {
+      await _queueSupabaseCommand('add_custom_model', body);
+    }
+  }
+
+  Future<void> deleteCustomModel(String id) async => await _delete('/models/custom/$id');
 
   Future<List<dynamic>> fetchTasks() async {
     try {

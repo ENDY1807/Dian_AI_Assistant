@@ -356,31 +356,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               ),
                             ),
                             const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                OutlinedButton.icon(
-                                  onPressed: () => widget.apiClient.runPcAction('launch_app', 'chrome'),
-                                  icon: const Icon(Icons.open_in_browser, size: 16),
-                                  label: const Text('Chrome'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () => widget.apiClient.runPcAction('play_youtube', 'lofi hip hop'),
-                                  icon: const Icon(Icons.play_circle_outline, size: 16),
-                                  label: const Text('YouTube'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () => widget.apiClient.runPcAction('play_music', ''),
-                                  icon: const Icon(Icons.music_note, size: 16),
-                                  label: const Text('Play Music'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () => widget.apiClient.runPcAction('handoff_to_pc', 'dashboard'),
-                                  icon: const Icon(Icons.desktop_windows_outlined, size: 16),
-                                  label: const Text('Pindah ke PC'),
-                                ),
-                              ],
+                            OutlinedButton.icon(
+                              onPressed: () => widget.apiClient.runPcAction('handoff_to_pc', 'dashboard'),
+                              icon: const Icon(Icons.desktop_windows_outlined, size: 16),
+                              label: const Text('Pindah ke PC'),
                             ),
                           ],
                         ),

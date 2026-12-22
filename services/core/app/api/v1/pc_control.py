@@ -17,8 +17,12 @@ from app.services.pc_actions import (
     close_application,
     discover_installed_apps,
     launch_application,
+    list_open_windows,
+    mouse_click,
+    move_mouse_relative,
     play_music,
     play_youtube,
+    send_keyboard_input,
     send_media_key,
 )
 
@@ -26,8 +30,21 @@ router = APIRouter(prefix="/pc", tags=["PC Control"])
 
 
 class PcActionRequest(BaseModel):
-    action: Literal["launch_app", "close_app", "play_youtube", "play_music", "media_key", "handoff_to_pc"]
+    action: Literal[
+        "launch_app",
+        "close_app",
+        "play_youtube",
+        "play_music",
+        "media_key",
+        "handoff_to_pc",
+        "mouse_move",
+        "mouse_click",
+        "keyboard_type",
+        "keyboard_key",
+    ]
     target: str = Field(default="", max_length=300)
+    dx: int = 0
+    dy: int = 0
 
 MAC_REGEX = re.compile(r"^[0-9a-fA-F]{2}([:\-]?[0-9a-fA-F]{2}){5}$")
 
@@ -221,10 +238,11 @@ async def cancel_shutdown(
 
 
 @router.get("/apps")
-async def list_pc_apps(ctx: AuthContext = Depends(get_auth_context)) -> dict[str, list[str]]:
-    """List installed Start Menu/Desktop apps discovered on the Windows host."""
+async def list_pc_apps(ctx: AuthContext = Depends(get_auth_context)) -> dict[str, object]:
+    """List installed Start Menu/Desktop apps and currently open windows on the host."""
     apps = sorted(discover_installed_apps().keys())
-    return {"apps": apps[:100]}
+    open_windows = list_open_windows()
+    return {"apps": apps[:150], "open_windows": open_windows}
 
 
 @router.post("/action")
@@ -233,7 +251,7 @@ async def run_pc_action(
     ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, object]:
-    """Execute a PC action (launch/close app, play YouTube, play music, media keys)."""
+    """Execute a PC action (apps, YouTube, music, mouse, keyboard)."""
     if ctx.user.emergency_stop:
         raise HTTPException(
             status_code=status.HTTP_423_LOCKED,
@@ -248,6 +266,14 @@ async def run_pc_action(
         res = play_youtube(payload.target)
     elif payload.action == "play_music":
         res = play_music(payload.target)
+    elif payload.action == "mouse_move":
+        res = move_mouse_relative(payload.dx, payload.dy)
+    elif payload.action == "mouse_click":
+        res = mouse_click(payload.target or "left")
+    elif payload.action == "keyboard_type":
+        res = send_keyboard_input(text=payload.target)
+    elif payload.action == "keyboard_key":
+        res = send_keyboard_input(special_key=payload.target)
     elif payload.action == "handoff_to_pc":
         import webbrowser
         webbrowser.open("http://localhost:1420/")

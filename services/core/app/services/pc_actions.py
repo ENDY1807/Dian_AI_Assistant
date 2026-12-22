@@ -189,6 +189,100 @@ def send_media_key(key_action: str) -> dict[str, Any]:
     return {"ok": True, "action": key_action, "message": f"Menjalankan kontrol media: {key_action}."}
 
 
+def move_mouse_relative(dx: int, dy: int) -> dict[str, Any]:
+    """Move Windows mouse cursor relative to current position."""
+    if platform.system() != "Windows":
+        return {"ok": False, "message": "Unsupported OS"}
+
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+    pt = POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
+    ctypes.windll.user32.SetCursorPos(pt.x + dx, pt.y + dy)
+    return {"ok": True, "action": "mouse_move", "dx": dx, "dy": dy}
+
+
+def mouse_click(button: str = "left") -> dict[str, Any]:
+    """Trigger a Windows mouse click (left, right, double)."""
+    if platform.system() != "Windows":
+        return {"ok": False, "message": "Unsupported OS"}
+    user32 = ctypes.windll.user32
+    if button == "right":
+        user32.mouse_event(0x0008, 0, 0, 0, 0)
+        user32.mouse_event(0x0010, 0, 0, 0, 0)
+    elif button == "double":
+        for _ in range(2):
+            user32.mouse_event(0x0002, 0, 0, 0, 0)
+            user32.mouse_event(0x0004, 0, 0, 0, 0)
+    else:
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+    return {"ok": True, "action": "mouse_click", "button": button}
+
+
+def send_keyboard_input(text: str = "", special_key: str = "") -> dict[str, Any]:
+    """Type text or press special keys on the Windows host."""
+    if platform.system() != "Windows":
+        return {"ok": False, "message": "Unsupported OS"}
+
+    if special_key:
+        vk_map = {
+            "enter": 0x0D,
+            "backspace": 0x08,
+            "tab": 0x09,
+            "esc": 0x1B,
+            "space": 0x20,
+            "win": 0x5B,
+            "up": 0x26,
+            "down": 0x28,
+            "left": 0x25,
+            "right": 0x27,
+        }
+        vk = vk_map.get(special_key.lower())
+        if vk:
+            ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+            ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+            return {"ok": True, "action": "key_press", "key": special_key}
+
+    if text:
+        escaped = text.replace("'", "''")
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            f"[System.Windows.Forms.SendKeys]::SendWait('{escaped}')"
+        )
+        subprocess.Popen(["powershell", "-NoProfile", "-Command", ps_cmd], shell=False)
+        return {"ok": True, "action": "key_type", "text": text}
+
+    return {"ok": False, "message": "No keyboard input provided."}
+
+
+def list_open_windows() -> list[dict[str, str]]:
+    """List currently open visible windows on Windows."""
+    if platform.system() != "Windows":
+        return []
+    windows: list[dict[str, str]] = []
+    EnumWindows = ctypes.windll.user32.EnumWindows
+    EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    GetWindowText = ctypes.windll.user32.GetWindowTextW
+    GetWindowTextLength = ctypes.windll.user32.GetWindowTextLengthW
+    IsWindowVisible = ctypes.windll.user32.IsWindowVisible
+
+    def _foreach(hwnd, _lparam):
+        if IsWindowVisible(hwnd):
+            length = GetWindowTextLength(hwnd)
+            if length > 0:
+                buff = ctypes.create_unicode_buffer(length + 1)
+                GetWindowText(hwnd, buff, length + 1)
+                title = buff.value.strip()
+                if title and title not in {"Program Manager", "Settings", "Windows Input Experience"}:
+                    windows.append({"hwnd": str(hwnd), "title": title})
+        return True
+
+    EnumWindows(EnumWindowsProc(_foreach), 0)
+    return windows[:40]
+
+
 def try_execute_pc_intent(user_text: str) -> dict[str, Any] | None:
     """Detect natural-language PC commands in Indonesian/English and execute them."""
     raw = user_text.strip()

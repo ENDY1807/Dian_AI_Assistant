@@ -5,6 +5,7 @@ import 'features/chat_screen.dart';
 import 'features/command_center_screens.dart';
 import 'features/dashboard_screen.dart';
 import 'features/memory_screen.dart';
+import 'features/pc_control_screen.dart';
 import 'features/smart_home_screen.dart';
 
 void main() {
@@ -101,18 +102,16 @@ class _DianShellState extends State<DianShell> {
     final navItems = <(IconData, String, Widget)>[
       (Icons.dashboard_outlined, 'Dashboard', DashboardScreen(apiClient: widget.apiClient)),
       (Icons.chat_bubble_outline, 'AI Chat', ChatScreen(apiClient: widget.apiClient)),
-      (Icons.mic_none, 'Voice Assistant', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'voice')),
+      (Icons.mic_none, 'Voice Assistant', CallScreen(apiClient: widget.apiClient, embedded: true)),
       (Icons.psychology_outlined, 'Memory Center', MemoryScreen(apiClient: widget.apiClient)),
-      (Icons.smart_toy_outlined, 'Agent Management', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'agents')),
-      (Icons.bolt_outlined, 'Automation Center', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'tasks')),
-      (Icons.notifications_none, 'Notification Center', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'notifications')),
-      (Icons.monitor_outlined, 'PC Control', DashboardScreen(apiClient: widget.apiClient)),
-      (Icons.devices_outlined, 'Device Management', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'devices')),
+      (Icons.smart_toy_outlined, 'Agent Management', CommandCenterMoreScreen(apiClient: widget.apiClient, section: 'agents')),
+      (Icons.monitor_outlined, 'PC Control', PcControlScreen(apiClient: widget.apiClient)),
+      (Icons.devices_outlined, 'Device Management', CommandCenterMoreScreen(apiClient: widget.apiClient, section: 'devices')),
       (Icons.home_outlined, 'Smart Home', SmartHomeScreen(apiClient: widget.apiClient)),
-      (Icons.public_outlined, 'Research History', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'research')),
-      (Icons.check_box_outlined, 'Task Manager', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'tasks')),
-      (Icons.history, 'Activity Logs', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'logs')),
-      (Icons.tune, 'Model Settings', CommandCenterMoreScreen(apiClient: widget.apiClient, initialSection: 'models')),
+      (Icons.public_outlined, 'Research History', CommandCenterMoreScreen(apiClient: widget.apiClient, section: 'research')),
+      (Icons.check_box_outlined, 'Task Manager', CommandCenterMoreScreen(apiClient: widget.apiClient, section: 'tasks')),
+      (Icons.history, 'Activity Logs', CommandCenterMoreScreen(apiClient: widget.apiClient, section: 'logs')),
+      (Icons.tune, 'Model Settings', CommandCenterMoreScreen(apiClient: widget.apiClient, section: 'models')),
     ];
 
     return Scaffold(
