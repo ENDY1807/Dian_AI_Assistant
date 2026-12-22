@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, get_auth_context
 from app.db.base import utc_now
-from app.db.models import EventRecord, Notification
+from app.db.models import CallLog, EventRecord, Notification
 from app.db.session import get_db
 
 router = APIRouter(tags=["Events & Notifications"])
@@ -132,6 +132,21 @@ async def create_notification(
         delivery_status=delivery_status,
     )
     db.add(notif)
+
+    # Automatically trigger an incoming AI call for urgent/important events (unless in quiet hours)
+    auto_call_id: str | None = None
+    if payload.category == "urgent" or (payload.category == "important" and not in_quiet):
+        call = CallLog(
+            user_id=ctx.user.id,
+            provider="in_app_voip",
+            to_number_masked="companion_app",
+            status="ringing",
+            transcript_summary=f"{payload.title}: {payload.body}",
+        )
+        db.add(call)
+        await db.flush()
+        auto_call_id = call.id
+
     await db.commit()
     await db.refresh(notif)
     return {
@@ -140,6 +155,7 @@ async def create_notification(
         "title": notif.title,
         "body": notif.body,
         "delivery_status": notif.delivery_status,
+        "auto_call_id": auto_call_id,
         "created_at": notif.created_at.isoformat(),
     }
 

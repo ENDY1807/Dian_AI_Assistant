@@ -5,9 +5,14 @@ import 'package:speech_to_text/speech_to_text.dart';
 import '../core/api_client.dart';
 
 class CallScreen extends StatefulWidget {
-  const CallScreen({super.key, required this.apiClient});
+  const CallScreen({
+    super.key,
+    required this.apiClient,
+    this.initialMessage,
+  });
 
   final DianApiClient apiClient;
+  final String? initialMessage;
 
   @override
   State<CallScreen> createState() => _CallScreenState();
@@ -26,11 +31,12 @@ class _CallScreenState extends State<CallScreen> {
   bool _speaking = false;
   String _statusText = 'Connecting...';
   String _liveTranscript = '';
-  String _lastReply = 'Halo, ada yang bisa saya bantu?';
+  late String _lastReply;
 
   @override
   void initState() {
     super.initState();
+    _lastReply = widget.initialMessage ?? 'Halo, ada yang bisa saya bantu?';
     _callTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _elapsedSeconds++);
     });

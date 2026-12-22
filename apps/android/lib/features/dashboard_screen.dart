@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/api_client.dart';
+import 'call_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key, required this.apiClient});
@@ -141,11 +142,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _respondCall(String action) async {
     if (_incomingCall == null) return;
-    final res = await widget.apiClient.respondToCall(_incomingCall!['id'] as String, action);
+    final msg = _incomingCall!['message']?.toString();
+    try {
+      await widget.apiClient.respondToCall(_incomingCall!['id'] as String, action);
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
-      _incomingCall = action == 'answer' ? res : null;
+      _incomingCall = null;
     });
+    if (action == 'answer') {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => CallScreen(
+            apiClient: widget.apiClient,
+            initialMessage: msg ?? 'Ada informasi penting untuk Anda.',
+          ),
+        ),
+      );
+    }
   }
 
   Widget _metricCard(String title, String value, String sub, double pct) {
@@ -360,6 +374,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   onPressed: () => widget.apiClient.runPcAction('play_music', ''),
                                   icon: const Icon(Icons.music_note, size: 16),
                                   label: const Text('Play Music'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () => widget.apiClient.runPcAction('handoff_to_pc', 'dashboard'),
+                                  icon: const Icon(Icons.desktop_windows_outlined, size: 16),
+                                  label: const Text('Pindah ke PC'),
                                 ),
                               ],
                             ),

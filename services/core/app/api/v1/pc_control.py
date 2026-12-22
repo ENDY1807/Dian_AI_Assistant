@@ -26,7 +26,7 @@ router = APIRouter(prefix="/pc", tags=["PC Control"])
 
 
 class PcActionRequest(BaseModel):
-    action: Literal["launch_app", "close_app", "play_youtube", "play_music", "media_key"]
+    action: Literal["launch_app", "close_app", "play_youtube", "play_music", "media_key", "handoff_to_pc"]
     target: str = Field(default="", max_length=300)
 
 MAC_REGEX = re.compile(r"^[0-9a-fA-F]{2}([:\-]?[0-9a-fA-F]{2}){5}$")
@@ -248,6 +248,10 @@ async def run_pc_action(
         res = play_youtube(payload.target)
     elif payload.action == "play_music":
         res = play_music(payload.target)
+    elif payload.action == "handoff_to_pc":
+        import webbrowser
+        webbrowser.open("http://localhost:1420/")
+        res = {"ok": True, "action": "handoff_to_pc", "message": f"System dipindahkan ke PC ({payload.target})."}
     else:
         res = send_media_key(payload.target or "play_pause")
 

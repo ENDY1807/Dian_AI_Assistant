@@ -120,6 +120,18 @@ class _DianShellState extends State<DianShell> {
         title: Text(navItems[_index].$2),
         actions: [
           IconButton(
+            icon: const Icon(Icons.desktop_windows_outlined, size: 20),
+            tooltip: 'Pindah System ke PC',
+            onPressed: () async {
+              await widget.apiClient.runPcAction('handoff_to_pc', navItems[_index].$2);
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('System dipindahkan ke PC.')),
+                );
+              }
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.call_outlined, size: 20),
             tooltip: 'Real-time AI Call',
             onPressed: () {

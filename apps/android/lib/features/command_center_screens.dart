@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 import '../core/api_client.dart';
 
 class CommandCenterMoreScreen extends StatefulWidget {
@@ -23,6 +25,10 @@ class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
   bool _loading = true;
   String? _error;
   final TextEditingController _inputCtrl = TextEditingController();
+  final SpeechToText _stt = SpeechToText();
+  final FlutterTts _tts = FlutterTts();
+  bool _voiceListening = false;
+  String _voiceResult = '';
 
   @override
   void initState() {
@@ -193,6 +199,48 @@ class _CommandCenterMoreScreenState extends State<CommandCenterMoreScreen> {
                                     'Wake Word: ${_voiceState?['profile']?['wake_word'] ?? 'Hey DIAN'}'),
                               ),
                             ),
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                              onPressed: () async {
+                                if (_voiceListening) {
+                                  await _stt.stop();
+                                  if (mounted) setState(() => _voiceListening = false);
+                                  return;
+                                }
+                                final ok = await _stt.initialize();
+                                if (!ok) return;
+                                setState(() => _voiceListening = true);
+                                await _stt.listen(
+                                  localeId: 'id_ID',
+                                  onResult: (r) async {
+                                    if (!mounted) return;
+                                    setState(() => _voiceResult = r.recognizedWords);
+                                    if (r.finalResult && r.recognizedWords.trim().isNotEmpty) {
+                                      setState(() => _voiceListening = false);
+                                      final reply = await widget.apiClient.sendChatMessage(
+                                        'voice-cmd',
+                                        r.recognizedWords.trim(),
+                                      );
+                                      final txt = reply['content']?.toString() ?? 'Siap.';
+                                      if (mounted) setState(() => _voiceResult = txt);
+                                      await _tts.setLanguage('id-ID');
+                                      await _tts.speak(txt);
+                                    }
+                                  },
+                                );
+                              },
+                              icon: Icon(_voiceListening ? Icons.mic : Icons.mic_none),
+                              label: Text(_voiceListening ? 'Listening... Tap to stop' : 'Speak Voice Command'),
+                            ),
+                            if (_voiceResult.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              Card(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(14),
+                                  child: Text(_voiceResult),
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             Wrap(
                               spacing: 8,

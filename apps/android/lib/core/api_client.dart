@@ -370,6 +370,9 @@ class DianApiClient {
       final res = await _get('/calls/incoming');
       return res == null ? null : Map<String, dynamic>.from(res);
     } catch (_) {
+      final snap = await _getSnapshot();
+      final inc = snap['incoming_call'];
+      if (inc is Map) return Map<String, dynamic>.from(inc);
       return null;
     }
   }

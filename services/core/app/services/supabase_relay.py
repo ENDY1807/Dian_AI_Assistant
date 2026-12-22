@@ -17,6 +17,7 @@ from app.db.base import utc_now
 from app.db.models import (
     Agent,
     AuditLog,
+    CallLog,
     Device,
     MemoryItem,
     ModelUsageLog,
@@ -109,9 +110,23 @@ async def collect_menu_snapshot() -> dict[str, object]:
                 select(ModelUsageLog).where(ModelUsageLog.user_id == user.id).order_by(ModelUsageLog.created_at.desc()).limit(50)
             )
         ).all()
+        ringing_call = await db.scalar(
+            select(CallLog)
+            .where(CallLog.user_id == user.id, CallLog.status == "ringing")
+            .order_by(CallLog.created_at.desc())
+        )
 
         return {
             "emergency_stop": user.emergency_stop,
+            "incoming_call": (
+                {
+                    "id": ringing_call.id,
+                    "status": ringing_call.status,
+                    "message": ringing_call.transcript_summary,
+                }
+                if ringing_call
+                else None
+            ),
             "agents": [
                 {"id": a.id, "slug": a.slug, "name": a.name, "risk_tier": a.risk_tier, "is_enabled": a.is_enabled}
                 for a in agents
@@ -248,6 +263,10 @@ def _execute_relayed_command(command_type: str, payload: dict) -> dict[str, obje
             return {"status": "executed", **play_music(target)}
         if act == "media_key":
             return {"status": "executed", **send_media_key(target or "play_pause")}
+        if act == "handoff_to_pc":
+            import webbrowser
+            webbrowser.open("http://localhost:1420/")
+            return {"status": "executed", "ok": True, "message": f"System dipindahkan ke PC: {target}"}
 
     return {"status": "failed", "error": f"Unknown command: {command_type}"}
 
