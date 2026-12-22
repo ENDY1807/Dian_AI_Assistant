@@ -35,6 +35,7 @@ from app.services.models.router import ModelRouter
 from app.services.pc_actions import (
     close_application,
     discover_installed_apps,
+    execute_model_pc_tag,
     launch_application,
     list_open_windows,
     mouse_click,
@@ -223,7 +224,7 @@ async def _handle_relayed_ai_chat(payload: dict) -> dict[str, str]:
                     ],
                     model=custom_model.model_id,
                 )
-                return {"status": "executed", "reply": resp.content, "model": resp.model}
+                return {"status": "executed", "reply": execute_model_pc_tag(resp.content), "model": resp.model}
             except Exception:
                 pass
 
@@ -236,7 +237,7 @@ async def _handle_relayed_ai_chat(payload: dict) -> dict[str, str]:
                 ChatMessage(role="user", content=user_text),
             ],
         )
-        return {"status": "executed", "reply": resp.content, "model": resp.model}
+        return {"status": "executed", "reply": execute_model_pc_tag(resp.content), "model": resp.model}
 
 
 async def _handle_db_mutation(command_type: str, payload: dict) -> dict[str, object]:

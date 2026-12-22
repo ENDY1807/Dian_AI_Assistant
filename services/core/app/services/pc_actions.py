@@ -291,7 +291,7 @@ def try_execute_pc_intent(user_text: str) -> dict[str, Any] | None:
     # YouTube play/search
     if "youtube" in lowered:
         cleaned = re.sub(
-            r"\b(buka|open|play|putar|mainkan|cari|di|youtube|video|tolong|dian)\b",
+            r"\b(buka|bukain|open|play|putar|putarkan|mainkan|setel|cari|di|youtube|video|tolong|dian|dong|ya|bisa)\b",
             " ",
             lowered,
         )
@@ -299,9 +299,9 @@ def try_execute_pc_intent(user_text: str) -> dict[str, Any] | None:
         return play_youtube(query)
 
     # Music / Spotify
-    if any(k in lowered for k in ("putar musik", "play music", "putar lagu", "play lagu", "spotify")):
+    if any(k in lowered for k in ("putar musik", "play music", "putar lagu", "play lagu", "setel lagu", "setel musik", "spotify")):
         cleaned = re.sub(
-            r"\b(putar|play|musik|music|lagu|di|spotify|tolong|dian)\b",
+            r"\b(putar|putarkan|play|setel|mainkan|musik|music|lagu|di|spotify|tolong|dian|dong|ya|bisa)\b",
             " ",
             lowered,
         )
@@ -325,15 +325,44 @@ def try_execute_pc_intent(user_text: str) -> dict[str, Any] | None:
         webbrowser.open(url_match.group(1))
         return {"ok": True, "action": "open_url", "message": f"Membuka {url_match.group(1)}."}
 
-    # Open / close application
-    open_match = re.match(r"^(?:tolong\s+)?(?:buka|open|jalankan|launch)\s+(.+)$", lowered)
+    # Close application (flexible conversational match)
+    close_match = re.search(
+        r"\b(?:tutup|close|matikan|keluar(?:\s+dari)?)\s+(?:aplikasi\s+|app\s+|program\s+)?([a-z0-9 ._-]+)",
+        lowered,
+    )
+    if close_match:
+        app = re.sub(r"\b(dong|ya|sekarang|di pc|di komputer)\b", "", close_match.group(1)).strip()
+        if app and app not in {"pc", "komputer", "laptop"}:
+            return close_application(app)
+
+    # Open / launch application (flexible conversational match)
+    open_match = re.search(
+        r"\b(?:buka|bukain|bukakan|open|jalankan|launch|nyalakan)\s+(?:aplikasi\s+|app\s+|program\s+)?([a-z0-9 ._-]+)",
+        lowered,
+    )
     if open_match:
-        app = open_match.group(1).strip()
-        if app not in {"pc", "komputer"}:
+        app = re.sub(r"\b(dong|ya|sekarang|di pc|di komputer)\b", "", open_match.group(1)).strip()
+        if app and app not in {"pc", "komputer", "laptop"}:
             return launch_application(app)
 
-    close_match = re.match(r"^(?:tolong\s+)?(?:tutup|close|matikan aplikasi)\s+(.+)$", lowered)
-    if close_match:
-        return close_application(close_match.group(1).strip())
-
     return None
+
+
+def execute_model_pc_tag(reply_text: str) -> str:
+    """Execute any [PC_ACTION:action:target] tag emitted by the LLM and clean the reply."""
+    pattern = re.compile(r"\[PC_ACTION:([a-z_]+):([^\]]*)\]", re.IGNORECASE)
+    matches = pattern.findall(reply_text)
+    for action, target in matches:
+        act = action.strip().lower()
+        tgt = target.strip()
+        if act == "launch_app":
+            launch_application(tgt)
+        elif act == "close_app":
+            close_application(tgt)
+        elif act == "play_youtube":
+            play_youtube(tgt)
+        elif act == "play_music":
+            play_music(tgt)
+        elif act == "media_key":
+            send_media_key(tgt or "play_pause")
+    return pattern.sub("", reply_text).strip()
