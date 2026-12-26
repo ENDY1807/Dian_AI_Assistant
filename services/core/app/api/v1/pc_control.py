@@ -60,20 +60,40 @@ class WakeOnLanRequest(BaseModel):
     port: int = Field(default=9, ge=1, le=65535)
 
 
+VIRTUAL_IFACE_KEYWORDS = (
+    "loopback",
+    "virtual",
+    "vbox",
+    "vmware",
+    "zerotier",
+    "vethernet",
+    "hyper-v",
+    "wsl",
+    "tap",
+    "tun",
+    "bluetooth",
+)
+
+
 def get_primary_mac_address() -> str | None:
-    """Return the first non-loopback physical NIC MAC address."""
+    """Return the first physical (non-virtual, non-loopback) NIC MAC address."""
     af_link = getattr(psutil, "AF_LINK", None)
     if af_link is None:
         return None
+    fallback_mac: str | None = None
     for iface, addrs in psutil.net_if_addrs().items():
-        if "loopback" in iface.lower():
+        lowered = iface.lower()
+        if "loopback" in lowered:
             continue
+        is_virtual = any(k in lowered for k in VIRTUAL_IFACE_KEYWORDS) or lowered in {"ethernet 4"}
         for addr in addrs:
             if addr.family == af_link and addr.address:
                 cleaned = addr.address.replace("-", ":").upper()
                 if cleaned != "00:00:00:00:00:00" and MAC_REGEX.match(cleaned):
-                    return cleaned
-    return None
+                    if not is_virtual:
+                        return cleaned
+                    fallback_mac = fallback_mac or cleaned
+    return fallback_mac
 
 
 def send_magic_packet(mac_address: str, broadcast_ip: str = "255.255.255.255", port: int = 9) -> None:

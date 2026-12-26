@@ -108,7 +108,6 @@ class DianApiClient {
 
   Map<String, String> get _supabaseHeaders => {
         'apikey': supabasePublishableKey,
-        'Authorization': 'Bearer $supabasePublishableKey',
         'Content-Type': 'application/json',
       };
 

@@ -47,6 +47,10 @@ DROP POLICY IF EXISTS "Allow read pc_telemetry" ON public.pc_telemetry;
 CREATE POLICY "Allow read pc_telemetry" ON public.pc_telemetry
     FOR SELECT TO anon, authenticated USING (true);
 
+DROP POLICY IF EXISTS "Allow write pc_telemetry" ON public.pc_telemetry;
+CREATE POLICY "Allow write pc_telemetry" ON public.pc_telemetry
+    FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
 DROP POLICY IF EXISTS "Allow insert pc_commands" ON public.pc_commands;
 CREATE POLICY "Allow insert pc_commands" ON public.pc_commands
     FOR INSERT TO anon, authenticated WITH CHECK (status = 'pending');
@@ -54,3 +58,7 @@ CREATE POLICY "Allow insert pc_commands" ON public.pc_commands
 DROP POLICY IF EXISTS "Allow read pc_commands" ON public.pc_commands;
 CREATE POLICY "Allow read pc_commands" ON public.pc_commands
     FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Allow update pc_commands" ON public.pc_commands;
+CREATE POLICY "Allow update pc_commands" ON public.pc_commands
+    FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);

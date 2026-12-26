@@ -134,6 +134,11 @@ class GeminiAdapter(ModelAdapter):
                         params={"key": api_key},
                         json=fallback_payload,
                     )
+                if resp.status_code in {401, 403}:
+                    raise ModelProviderError(
+                        self.provider_name,
+                        "GEMINI_API_KEY tidak valid atau kedaluwarsa (HTTP 401). Ambil key baru (AIza...) di https://aistudio.google.com/apikey",
+                    )
                 if resp.status_code in {404, 429, 500, 502, 503, 504}:
                     last_error = f"{candidate_model}: HTTP {resp.status_code}"
                     continue

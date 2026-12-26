@@ -409,11 +409,18 @@ async def supabase_relay_loop() -> None:
         return
 
     base = settings.supabase_url.rstrip("/")
-    headers = {
-        "apikey": settings.supabase_secret_key,
-        "Authorization": f"Bearer {settings.supabase_secret_key}",
-        "Content-Type": "application/json",
-    }
+    active_key = settings.supabase_secret_key or settings.supabase_publishable_key
+    if not active_key:
+        logger.info("Supabase relay disabled (no Supabase key set).")
+        return
+
+    def _make_headers(key: str) -> dict[str, str]:
+        h = {"apikey": key, "Content-Type": "application/json"}
+        if not key.startswith("sb_"):
+            h["Authorization"] = f"Bearer {key}"
+        return h
+
+    headers = _make_headers(active_key)
 
     psutil.cpu_percent(interval=None)
     tick = 0
@@ -433,16 +440,23 @@ async def supabase_relay_loop() -> None:
                         telemetry = await asyncio.to_thread(collect_host_telemetry)
                         telemetry["emergency_stop"] = bool(cached_snapshot.get("emergency_stop", False))
                         telemetry["snapshot_json"] = cached_snapshot
-                        await client.post(
+                        tel_resp = await client.post(
                             f"{base}/rest/v1/pc_telemetry",
                             headers={**headers, "Prefer": "resolution=merge-duplicates"},
                             json=telemetry,
                         )
+                        if tel_resp.status_code == 401 and settings.supabase_publishable_key and active_key != settings.supabase_publishable_key:
+                            active_key = settings.supabase_publishable_key
+                            headers = _make_headers(active_key)
+                            logger.warning("Supabase secret key rejected (401); switched relay to publishable key.")
 
                     cmd_resp = await client.get(
                         f"{base}/rest/v1/pc_commands?status=eq.pending&order=created_at.asc&limit=5",
                         headers=headers,
                     )
+                    if cmd_resp.status_code == 401 and settings.supabase_publishable_key and active_key != settings.supabase_publishable_key:
+                        active_key = settings.supabase_publishable_key
+                        headers = _make_headers(active_key)
                     if cmd_resp.status_code == 200:
                         for cmd in cmd_resp.json():
                             cmd_id = cmd["id"]
