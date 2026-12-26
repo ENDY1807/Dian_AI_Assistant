@@ -11,6 +11,7 @@ from app.db.base import utc_now
 from app.db.models import ApprovalRequest, TaskItem
 from app.db.session import get_db
 from app.services.audit import record_audit_event
+from app.services.pc_actions import run_approved_shell_command
 
 router = APIRouter(tags=["Tasks & Approvals"])
 
@@ -193,6 +194,24 @@ async def decide_approval(
     req.decided_at = utc_now()
     await db.commit()
 
+    exec_result: dict[str, Any] | None = None
+    if payload.decision == "approved" and req.payload:
+        ctype = req.payload.get("command_type")
+        if ctype == "shell_exec" and req.payload.get("command"):
+            exec_result = run_approved_shell_command(str(req.payload["command"]))
+        elif ctype == "power":
+            import platform
+            import subprocess
+            act = str(req.payload.get("action", "")).lower()
+            if platform.system() == "Windows":
+                if act == "sleep":
+                    subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+                elif act == "restart":
+                    subprocess.Popen(["shutdown", "/r", "/t", "5"])
+                elif act == "shutdown":
+                    subprocess.Popen(["shutdown", "/s", "/t", "5"])
+                exec_result = {"ok": True, "action": act}
+
     await record_audit_event(
         db,
         action=f"approval.{payload.decision}",
@@ -201,6 +220,6 @@ async def decide_approval(
         device_id=ctx.device.id,
         agent_slug=req.agent_slug,
         resource=req.action,
-        details={"approval_id": req.id, "scope": req.scope},
+        details={"approval_id": req.id, "scope": req.scope, "exec_result": exec_result},
     )
-    return {"id": req.id, "status": req.status, "decided_at": req.decided_at.isoformat()}
+    return {"id": req.id, "status": req.status, "decided_at": req.decided_at.isoformat(), "exec_result": exec_result}

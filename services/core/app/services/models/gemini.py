@@ -17,6 +17,7 @@ class GeminiAdapter(ModelAdapter):
     """Google Gemini API adapter via Gemini v1beta REST API."""
 
     provider_name = "gemini"
+    _shared_client: httpx.AsyncClient | None = None
 
     def __init__(
         self,
@@ -27,6 +28,15 @@ class GeminiAdapter(ModelAdapter):
         self.api_key = api_key
         self.default_model = default_model
         self.base_url = base_url.rstrip("/")
+
+    @classmethod
+    def _get_client(cls) -> httpx.AsyncClient:
+        if cls._shared_client is None or cls._shared_client.is_closed:
+            cls._shared_client = httpx.AsyncClient(
+                timeout=30.0,
+                limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+            )
+        return cls._shared_client
 
     def _require_key(self) -> str:
         if not self.api_key:
@@ -51,7 +61,10 @@ class GeminiAdapter(ModelAdapter):
 
         payload: dict[str, Any] = {
             "contents": contents,
-            "generationConfig": {"temperature": temperature},
+            "generationConfig": {
+                "temperature": temperature,
+                "thinkingConfig": {"thinkingBudget": 0},
+            },
         }
         if system_texts:
             payload["systemInstruction"] = {
@@ -103,25 +116,35 @@ class GeminiAdapter(ModelAdapter):
         data: dict[str, Any] | None = None
         chosen_model = primary
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            for candidate_model in candidates_order:
-                try:
+        client = self._get_client()
+        for candidate_model in candidates_order:
+            try:
+                resp = await client.post(
+                    f"{self.base_url}/models/{candidate_model}:generateContent",
+                    params={"key": api_key},
+                    json=payload,
+                )
+                if resp.status_code == 400 and "thinkingConfig" in payload.get("generationConfig", {}):
+                    fallback_payload = {
+                        **payload,
+                        "generationConfig": {"temperature": temperature},
+                    }
                     resp = await client.post(
                         f"{self.base_url}/models/{candidate_model}:generateContent",
                         params={"key": api_key},
-                        json=payload,
+                        json=fallback_payload,
                     )
-                    if resp.status_code in {404, 429, 500, 502, 503, 504}:
-                        last_error = f"{candidate_model}: HTTP {resp.status_code}"
-                        continue
-                    resp.raise_for_status()
-                    data = resp.json()
-                    chosen_model = candidate_model
-                    break
-                except httpx.HTTPStatusError as exc:
-                    last_error = f"{candidate_model}: HTTP {exc.response.status_code}"
-                except Exception as exc:
-                    last_error = f"{candidate_model}: {type(exc).__name__}"
+                if resp.status_code in {404, 429, 500, 502, 503, 504}:
+                    last_error = f"{candidate_model}: HTTP {resp.status_code}"
+                    continue
+                resp.raise_for_status()
+                data = resp.json()
+                chosen_model = candidate_model
+                break
+            except httpx.HTTPStatusError as exc:
+                last_error = f"{candidate_model}: HTTP {exc.response.status_code}"
+            except Exception as exc:
+                last_error = f"{candidate_model}: {type(exc).__name__}"
 
         if data is None:
             raise ModelProviderError(self.provider_name, f"Gemini chat failed ({last_error})")

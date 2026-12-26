@@ -17,6 +17,7 @@ from app.core.security import hash_sha256
 from app.db.base import utc_now
 from app.db.models import (
     Agent,
+    ApprovalRequest,
     AuditLog,
     CallLog,
     CustomModelConfig,
@@ -34,6 +35,7 @@ from app.services.models.cloud import OpenAICompatibleAdapter
 from app.services.models.router import ModelRouter
 from app.services.pc_actions import (
     close_application,
+    detect_sensitive_pc_request,
     discover_installed_apps,
     execute_model_pc_tag,
     launch_application,
@@ -42,6 +44,7 @@ from app.services.pc_actions import (
     move_mouse_relative,
     play_music,
     play_youtube,
+    run_approved_shell_command,
     send_keyboard_input,
     send_media_key,
     try_execute_pc_intent,
@@ -122,11 +125,30 @@ async def collect_menu_snapshot() -> dict[str, object]:
             .where(CallLog.user_id == user.id, CallLog.status == "ringing")
             .order_by(CallLog.created_at.desc())
         )
+        pending_approvals = (
+            await db.scalars(
+                select(ApprovalRequest)
+                .where(ApprovalRequest.user_id == user.id, ApprovalRequest.status == "pending")
+                .order_by(ApprovalRequest.created_at.desc())
+                .limit(10)
+            )
+        ).all()
 
         return {
             "emergency_stop": user.emergency_stop,
             "pc_apps": apps,
             "open_windows": open_windows,
+            "pending_approvals": [
+                {
+                    "id": a.id,
+                    "agent_slug": a.agent_slug,
+                    "scope": a.scope,
+                    "action": a.action,
+                    "risk_level": a.risk_level,
+                    "status": a.status,
+                }
+                for a in pending_approvals
+            ],
             "incoming_call": (
                 {"id": ringing_call.id, "status": ringing_call.status, "message": ringing_call.transcript_summary}
                 if ringing_call
@@ -177,6 +199,27 @@ async def _handle_relayed_ai_chat(payload: dict) -> dict[str, str]:
     user_text = str(payload.get("message", "")).strip()
     if not user_text:
         return {"status": "failed", "error": "Empty message"}
+
+    sensitive_req = detect_sensitive_pc_request(user_text)
+    if sensitive_req is not None:
+        async with AsyncSessionLocal() as db:
+            user, _ = await _get_or_create_local_owner(db)
+            db.add(
+                ApprovalRequest(
+                    user_id=user.id,
+                    agent_slug=sensitive_req["agent_slug"],
+                    scope=sensitive_req["scope"],
+                    action=sensitive_req["action"],
+                    risk_level="high",
+                    payload=sensitive_req["payload"],
+                )
+            )
+            await db.commit()
+        return {
+            "status": "executed",
+            "reply": f"Aksi '{sensitive_req['action']}' membutuhkan izin Anda. Silakan klik Izinkan di Dashboard.",
+            "model": "approval_gate",
+        }
 
     pc_action = try_execute_pc_intent(user_text)
     if pc_action is not None:
@@ -274,6 +317,21 @@ async def _handle_db_mutation(command_type: str, payload: dict) -> dict[str, obj
             db.add(dev)
             await db.commit()
             return {"status": "executed", "id": dev.id}
+        if command_type == "decide_approval":
+            req = await db.scalar(select(ApprovalRequest).where(ApprovalRequest.id == payload.get("id")))
+            if req is None:
+                return {"status": "failed", "error": "Approval not found"}
+            decision = str(payload.get("decision", "rejected"))
+            req.status = decision
+            req.decided_at = utc_now()
+            await db.commit()
+            if decision == "approved" and req.payload:
+                ctype = req.payload.get("command_type")
+                if ctype == "shell_exec" and req.payload.get("command"):
+                    run_approved_shell_command(str(req.payload["command"]))
+                elif ctype == "power":
+                    _execute_relayed_command("power", req.payload)
+            return {"status": "executed", "decision": decision}
         if command_type == "add_custom_model":
             cfg = CustomModelConfig(
                 user_id=user.id,
@@ -361,52 +419,57 @@ async def supabase_relay_loop() -> None:
     tick = 0
     cached_snapshot: dict[str, object] = {}
 
-    async with httpx.AsyncClient(timeout=8.0) as client:
-        while True:
-            try:
-                if tick % 8 == 0:
-                    cached_snapshot = await collect_menu_snapshot()
+    while True:
+        try:
+            async with httpx.AsyncClient(
+                timeout=8.0,
+                limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
+            ) as client:
+                while True:
+                    if tick % 12 == 0:
+                        cached_snapshot = await collect_menu_snapshot()
 
-                if tick % 4 == 0:
-                    telemetry = await asyncio.to_thread(collect_host_telemetry)
-                    telemetry["emergency_stop"] = bool(cached_snapshot.get("emergency_stop", False))
-                    telemetry["snapshot_json"] = cached_snapshot
-                    await client.post(
-                        f"{base}/rest/v1/pc_telemetry",
-                        headers={**headers, "Prefer": "resolution=merge-duplicates"},
-                        json=telemetry,
-                    )
-
-                cmd_resp = await client.get(
-                    f"{base}/rest/v1/pc_commands?status=eq.pending&order=created_at.asc&limit=5",
-                    headers=headers,
-                )
-                if cmd_resp.status_code == 200:
-                    for cmd in cmd_resp.json():
-                        cmd_id = cmd["id"]
-                        ctype = cmd.get("command_type", "")
-                        cpayload = cmd.get("payload") or {}
-                        if ctype == "ai_chat":
-                            res = await _handle_relayed_ai_chat(cpayload)
-                        elif ctype in {"add_memory", "update_agent", "add_device", "add_custom_model"}:
-                            res = await _handle_db_mutation(ctype, cpayload)
-                            cached_snapshot = await collect_menu_snapshot()
-                        else:
-                            res = await asyncio.to_thread(_execute_relayed_command, ctype, cpayload)
-
-                        await client.patch(
-                            f"{base}/rest/v1/pc_commands?id=eq.{cmd_id}",
-                            headers=headers,
-                            json={
-                                "status": res.get("status", "executed"),
-                                "result": res,
-                                "executed_at": utc_now().isoformat(),
-                            },
+                    if tick % 6 == 0:
+                        telemetry = await asyncio.to_thread(collect_host_telemetry)
+                        telemetry["emergency_stop"] = bool(cached_snapshot.get("emergency_stop", False))
+                        telemetry["snapshot_json"] = cached_snapshot
+                        await client.post(
+                            f"{base}/rest/v1/pc_telemetry",
+                            headers={**headers, "Prefer": "resolution=merge-duplicates"},
+                            json=telemetry,
                         )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.debug("Supabase relay tick skipped: %s", exc)
 
-            tick += 1
-            await asyncio.sleep(0.5)
+                    cmd_resp = await client.get(
+                        f"{base}/rest/v1/pc_commands?status=eq.pending&order=created_at.asc&limit=5",
+                        headers=headers,
+                    )
+                    if cmd_resp.status_code == 200:
+                        for cmd in cmd_resp.json():
+                            cmd_id = cmd["id"]
+                            ctype = cmd.get("command_type", "")
+                            cpayload = cmd.get("payload") or {}
+                            if ctype == "ai_chat":
+                                res = await _handle_relayed_ai_chat(cpayload)
+                            elif ctype in {"add_memory", "update_agent", "add_device", "add_custom_model", "decide_approval"}:
+                                res = await _handle_db_mutation(ctype, cpayload)
+                                cached_snapshot = await collect_menu_snapshot()
+                            else:
+                                res = await asyncio.to_thread(_execute_relayed_command, ctype, cpayload)
+
+                            await client.patch(
+                                f"{base}/rest/v1/pc_commands?id=eq.{cmd_id}",
+                                headers=headers,
+                                json={
+                                    "status": res.get("status", "executed"),
+                                    "result": res,
+                                    "executed_at": utc_now().isoformat(),
+                                },
+                            )
+
+                    tick += 1
+                    await asyncio.sleep(0.3)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Supabase relay reconnecting after error: %s", exc)
+            await asyncio.sleep(2.0)

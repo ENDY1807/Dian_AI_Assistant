@@ -8,12 +8,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, get_auth_context
-from app.db.models import Conversation, MemoryItem, Message
+from app.db.models import ApprovalRequest, Conversation, MemoryItem, Message
 from app.db.session import get_db
 from app.services.memory import create_memory_item, retrieve_relevant_memories
 from app.services.models.adapter import ChatMessage, ModelProviderError
 from app.services.models.router import ModelRouter
-from app.services.pc_actions import execute_model_pc_tag, try_execute_pc_intent
+from app.services.pc_actions import (
+    detect_sensitive_pc_request,
+    execute_model_pc_tag,
+    try_execute_pc_intent,
+)
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 
@@ -213,6 +217,29 @@ async def send_message(
     user_msg = Message(conversation_id=conv.id, role="user", content=payload.content)
     db.add(user_msg)
     await db.commit()
+
+    sensitive_req = detect_sensitive_pc_request(payload.content)
+    if sensitive_req is not None:
+        approval = ApprovalRequest(
+            user_id=ctx.user.id,
+            agent_slug=sensitive_req["agent_slug"],
+            scope=sensitive_req["scope"],
+            action=sensitive_req["action"],
+            risk_level="high",
+            payload=sensitive_req["payload"],
+        )
+        db.add(approval)
+        assistant_msg = Message(
+            conversation_id=conv.id,
+            role="assistant",
+            content=f"Aksi '{sensitive_req['action']}' membutuhkan izin Anda. Silakan klik Izinkan di Dashboard.",
+            provider="pc_control",
+            model="approval_gate",
+        )
+        db.add(assistant_msg)
+        await db.commit()
+        await db.refresh(assistant_msg)
+        return MessageOut.model_validate(assistant_msg)
 
     pc_action_result = try_execute_pc_intent(payload.content)
     if pc_action_result is not None:

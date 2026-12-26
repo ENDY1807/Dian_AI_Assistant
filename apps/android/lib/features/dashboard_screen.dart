@@ -49,10 +49,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     try {
       final pc = await widget.apiClient.fetchPcMetrics();
       final call = await widget.apiClient.fetchIncomingCall();
+      final approvals = await widget.apiClient.fetchPendingApprovals();
       if (!mounted) return;
       setState(() {
         _pcMetrics = pc;
         _incomingCall = call;
+        _approvals = approvals;
         if (_macController.text.isEmpty && pc['mac_address'] != null) {
           _macController.text = pc['mac_address'].toString();
         }

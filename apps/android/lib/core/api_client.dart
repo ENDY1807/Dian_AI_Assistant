@@ -68,7 +68,7 @@ class DianApiClient {
             headers: await _headers(),
             body: body != null ? jsonEncode(body) : null,
           )
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 2));
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
         final err = jsonDecode(resp.body);
         throw Exception(err['error']?['message'] ?? err['detail']?['message'] ?? 'POST $path (${resp.statusCode})');
@@ -514,12 +514,17 @@ class DianApiClient {
     try {
       return List<dynamic>.from(await _get('/approvals?status=pending'));
     } catch (_) {
-      return [];
+      return List<dynamic>.from((await _getSnapshot())['pending_approvals'] as List? ?? []);
     }
   }
 
-  Future<void> decideApproval(String id, String decision) async =>
+  Future<void> decideApproval(String id, String decision) async {
+    try {
       await _post('/approvals/$id/decide', {'decision': decision});
+    } catch (_) {
+      await _queueSupabaseCommand('decide_approval', {'id': id, 'decision': decision});
+    }
+  }
 
   Future<List<dynamic>> fetchDevices() async {
     try {

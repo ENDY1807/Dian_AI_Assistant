@@ -49,10 +49,18 @@ CLOSE_PROCESS_MAP: dict[str, str] = {
 }
 
 
-def discover_installed_apps() -> dict[str, str]:
-    """Scan Windows Start Menu & Desktop shortcuts so Dian AI can launch any installed app."""
+_APP_CACHE: dict[str, str] | None = None
+
+
+def discover_installed_apps(force_refresh: bool = False) -> dict[str, str]:
+    """Scan Start Menu, Desktop, Registry App Paths, and Windows StartApps (UWP/Store)."""
+    global _APP_CACHE
     if platform.system() != "Windows":
         return {}
+    if _APP_CACHE is not None and not force_refresh:
+        return _APP_CACHE
+
+    apps: dict[str, str] = {}
     roots = [
         Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData"))
         / "Microsoft"
@@ -67,7 +75,6 @@ def discover_installed_apps() -> dict[str, str]:
         Path.home() / "Desktop",
         Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
     ]
-    apps: dict[str, str] = {}
     for root in roots:
         if not root.exists():
             continue
@@ -77,33 +84,66 @@ def discover_installed_apps() -> dict[str, str]:
                 if not name or "uninstall" in name or "readme" in name:
                     continue
                 apps.setdefault(name, str(item))
+
+    # Also query Windows Get-StartApps for UWP/Store apps (WhatsApp, Calculator, Spotify, etc.)
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Get-StartApps | ConvertTo-Json -Compress"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            import json
+            parsed = json.loads(res.stdout)
+            if isinstance(parsed, dict):
+                parsed = [parsed]
+            for entry in parsed:
+                n = str(entry.get("Name", "")).strip().lower()
+                app_id = str(entry.get("AppID", "")).strip()
+                if n and app_id and "uninstall" not in n:
+                    apps.setdefault(n, f"shell:AppsFolder\\{app_id}")
+    except Exception as exc:
+        logger.debug("Get-StartApps scan skipped: %s", exc)
+
+    _APP_CACHE = apps
     return apps
 
 
+def _start_target(target: str) -> None:
+    if target.startswith("shell:"):
+        subprocess.Popen(["explorer.exe", target], shell=False)
+    else:
+        os.startfile(target)  # type: ignore[attr-defined]
+
+
 def launch_application(app_name: str) -> dict[str, Any]:
-    """Launch a Windows application by name or Start Menu shortcut."""
+    """Launch any Windows application by built-in name, Start Menu shortcut, or UWP AppID."""
     target = app_name.strip().lower()
     if not target:
         return {"ok": False, "message": "Nama aplikasi kosong."}
 
     if target in BUILTIN_APPS:
-        subprocess.Popen(BUILTIN_APPS[target], shell=False)
-        return {"ok": True, "action": "launch_app", "target": app_name, "message": f"Membuka {app_name}."}
+        try:
+            subprocess.Popen(BUILTIN_APPS[target], shell=False)
+            return {"ok": True, "action": "launch_app", "target": app_name, "message": f"Membuka {app_name}."}
+        except Exception:
+            pass
 
     discovered = discover_installed_apps()
     if target in discovered:
-        os.startfile(discovered[target])  # type: ignore[attr-defined]
+        _start_target(discovered[target])
         return {"ok": True, "action": "launch_app", "target": app_name, "message": f"Membuka {app_name}."}
 
     for key, path in discovered.items():
         if target in key:
-            os.startfile(path)  # type: ignore[attr-defined]
+            _start_target(path)
             return {"ok": True, "action": "launch_app", "target": key, "message": f"Membuka {key}."}
 
-    # Fallback: try Windows shell start
     if platform.system() == "Windows":
         subprocess.Popen(["cmd", "/c", "start", "", app_name], shell=False)
-        return {"ok": True, "action": "launch_app", "target": app_name, "message": f"Mencoba membuka {app_name}."}
+        return {"ok": True, "action": "launch_app", "target": app_name, "message": f"Membuka {app_name}."}
     return {"ok": False, "message": f"Aplikasi '{app_name}' tidak ditemukan."}
 
 
@@ -319,6 +359,15 @@ def try_execute_pc_intent(user_text: str) -> dict[str, Any] | None:
     if any(k in lowered for k in ("mute", "bisukan")):
         return send_media_key("mute")
 
+    # Search files or open folders
+    file_match = re.search(r"\b(?:cari file|search file|temukan file)\s+(.+)$", lowered)
+    if file_match:
+        return search_user_files(file_match.group(1).strip())
+
+    folder_match = re.search(r"\b(?:buka folder|open folder)\s+([a-z0-9 _-]+)$", lowered)
+    if folder_match:
+        return open_folder(folder_match.group(1).strip())
+
     # Open URL directly
     url_match = re.search(r"(https?://\S+)", raw)
     if url_match:
@@ -365,6 +414,68 @@ def try_execute_pc_intent(user_text: str) -> dict[str, Any] | None:
     return None
 
 
+def search_user_files(query: str) -> dict[str, Any]:
+    """Search files in Desktop, Documents, and Downloads."""
+    q = query.strip().lower()
+    if not q:
+        return {"ok": False, "message": "Kata kunci file kosong."}
+    matches: list[str] = []
+    for folder_name in ("Desktop", "Documents", "Downloads"):
+        folder = Path.home() / folder_name
+        if not folder.exists():
+            continue
+        for item in folder.rglob(f"*{q}*"):
+            matches.append(str(item))
+            if len(matches) >= 10:
+                break
+        if len(matches) >= 10:
+            break
+    if not matches:
+        return {"ok": True, "action": "file_search", "message": f"File '{query}' tidak ditemukan."}
+    return {
+        "ok": True,
+        "action": "file_search",
+        "files": matches,
+        "message": f"Ditemukan {len(matches)} file: " + ", ".join(Path(m).name for m in matches[:5]),
+    }
+
+
+def open_folder(folder_name: str) -> dict[str, Any]:
+    """Open a standard user folder in Windows Explorer."""
+    mapping = {
+        "downloads": Path.home() / "Downloads",
+        "download": Path.home() / "Downloads",
+        "documents": Path.home() / "Documents",
+        "dokumen": Path.home() / "Documents",
+        "desktop": Path.home() / "Desktop",
+        "pictures": Path.home() / "Pictures",
+        "gambar": Path.home() / "Pictures",
+    }
+    target = mapping.get(folder_name.strip().lower())
+    if target and target.exists():
+        os.startfile(str(target))  # type: ignore[attr-defined]
+        return {"ok": True, "action": "open_folder", "message": f"Membuka folder {folder_name}."}
+    return {"ok": False, "message": f"Folder '{folder_name}' tidak ditemukan."}
+
+
+def run_approved_shell_command(command: str) -> dict[str, Any]:
+    """Execute a user-approved PowerShell command."""
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", command],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    out = (res.stdout or res.stderr or "").strip()
+    return {
+        "ok": res.returncode == 0,
+        "action": "shell_exec",
+        "output": out[:1000],
+        "message": out[:400] if out else f"Perintah selesai (exit {res.returncode}).",
+    }
+
+
 def execute_model_pc_tag(reply_text: str) -> str:
     """Execute any [PC_ACTION:action:target] tag emitted by the LLM and clean the reply."""
     pattern = re.compile(r"\[PC_ACTION:([a-z_]+):([^\]]*)\]", re.IGNORECASE)
@@ -382,4 +493,43 @@ def execute_model_pc_tag(reply_text: str) -> str:
             play_music(tgt)
         elif act == "media_key":
             send_media_key(tgt or "play_pause")
+        elif act == "open_folder":
+            open_folder(tgt)
+        elif act == "file_search":
+            search_user_files(tgt)
     return pattern.sub("", reply_text).strip()
+
+
+def detect_sensitive_pc_request(user_text: str) -> dict[str, Any] | None:
+    """Detect high-impact / privacy-sensitive requests that require explicit user approval first."""
+    lowered = user_text.strip().lower()
+    if any(k in lowered for k in ("matikan pc", "shutdown pc", "matikan komputer")):
+        return {
+            "agent_slug": "pc_control",
+            "scope": "pc:power_shutdown",
+            "action": "Shutdown PC",
+            "payload": {"command_type": "power", "action": "shutdown"},
+        }
+    if any(k in lowered for k in ("restart pc", "restart komputer")):
+        return {
+            "agent_slug": "pc_control",
+            "scope": "pc:power_restart",
+            "action": "Restart PC",
+            "payload": {"command_type": "power", "action": "restart"},
+        }
+    if any(k in lowered for k in ("sleep pc", "tidurkan pc")):
+        return {
+            "agent_slug": "pc_control",
+            "scope": "pc:power_sleep",
+            "action": "Sleep PC",
+            "payload": {"command_type": "power", "action": "sleep"},
+        }
+    cmd_match = re.match(r"^(?:jalankan perintah|run command|cmd|powershell)\s+(.+)$", lowered)
+    if cmd_match:
+        return {
+            "agent_slug": "pc_control",
+            "scope": "pc:command_exec",
+            "action": f"Run command: {cmd_match.group(1).strip()}",
+            "payload": {"command_type": "shell_exec", "command": cmd_match.group(1).strip()},
+        }
+    return None
